@@ -1,0 +1,350 @@
+{
+  "id": "kmc",
+  "name": "Kolkata Municipal Corporation",
+  "instrument": "Kolkata Municipal Corporation Building Rules, 2009",
+  "sourceNote": "FAR is rule 69 table 3. Ground coverage is rule 70 table 4, including direct interpolation from 200 to 500 sq m and the reduction above 5000 sq m. Residential open space is rule 62. Commercial and mixed use follow rule 64 (institutional, assembly, business, mercantile, and mixed). Industrial open space is rule 65. Habitable rooms and kitchens are rules 106 and 107. Height bands above 60 m use 15 percent of height, capped at 11 m up to 80 m and 14 m above that. Confirm the current amendment with KMC before sanction.",
+  "habitableRoom": {
+    "minAreaSqM": 6,
+    "minWidthM": 2.4,
+    "minHeightM": 2.9,
+    "kitchenMinAreaSqM": 4.5,
+    "kitchenMinWidthM": 1.5,
+    "kitchenMinHeightM": 2.5,
+    "kitchenDiningMinAreaSqM": 9.5,
+    "kitchenDiningMinWidthM": 2.4
+  },
+  "accessWarnings": [
+    {
+      "useGroup": "residential",
+      "warning": "Road width is below the minimum for residential use. Permissible FAR is nil until the means of access is wider than 2.4 m."
+    },
+    {
+      "useGroup": ["commercial", "industrial", "mixed"],
+      "warning": "Road width is below the minimum for commercial, industrial, or mixed use. Permissible FAR is nil until the means of access is wider than 9 m."
+    }
+  ],
+  "groundCoverage": [
+    {
+      "id": "kmc-res-coverage-200",
+      "useGroup": "residential",
+      "plotArea": { "min": 0, "max": 200 },
+      "maxGroundCoveragePct": 60
+    },
+    {
+      "id": "kmc-res-coverage-200-500",
+      "useGroup": "residential",
+      "plotArea": { "min": 200, "max": 500 },
+      "maxGroundCoveragePct": 60,
+      "interpolateToPct": 50
+    },
+    {
+      "id": "kmc-res-coverage-5000",
+      "useGroup": "residential",
+      "plotArea": { "min": 500, "max": 5000 },
+      "maxGroundCoveragePct": 50
+    },
+    {
+      "id": "kmc-res-coverage-above-5000",
+      "useGroup": "residential",
+      "plotArea": { "min": 5000, "minExclusive": true, "max": null },
+      "maxGroundCoveragePct": 45
+    },
+    {
+      "id": "kmc-other-coverage-5000",
+      "useGroup": ["commercial", "industrial", "mixed"],
+      "plotArea": { "min": 0, "max": 5000 },
+      "maxGroundCoveragePct": 40
+    },
+    {
+      "id": "kmc-other-coverage-above-5000",
+      "useGroup": ["commercial", "industrial", "mixed"],
+      "plotArea": { "min": 5000, "minExclusive": true, "max": null },
+      "maxGroundCoveragePct": 35
+    }
+  ],
+  "far": [
+    {
+      "id": "kmc-res-far-2.4",
+      "useGroup": "residential",
+      "roadWidth": { "min": 0, "max": 2.4 },
+      "maxFar": 0
+    },
+    {
+      "id": "kmc-res-far-3.5",
+      "useGroup": "residential",
+      "roadWidth": { "min": 2.4, "minExclusive": true, "max": 3.5 },
+      "maxFar": 1.25
+    },
+    {
+      "id": "kmc-res-far-7",
+      "useGroup": "residential",
+      "roadWidth": { "min": 3.5, "minExclusive": true, "max": 7 },
+      "maxFar": 1.75
+    },
+    {
+      "id": "kmc-res-far-9",
+      "useGroup": "residential",
+      "roadWidth": { "min": 7, "minExclusive": true, "max": 9 },
+      "maxFar": 2
+    },
+    {
+      "id": "kmc-res-far-15",
+      "useGroup": "residential",
+      "roadWidth": { "min": 9, "minExclusive": true, "max": 15 },
+      "maxFar": 2.25
+    },
+    {
+      "id": "kmc-res-far-20",
+      "useGroup": "residential",
+      "roadWidth": { "min": 15, "minExclusive": true, "max": 20 },
+      "maxFar": 2.5
+    },
+    {
+      "id": "kmc-res-far-24",
+      "useGroup": "residential",
+      "roadWidth": { "min": 20, "minExclusive": true, "max": 24 },
+      "maxFar": 2.75
+    },
+    {
+      "id": "kmc-res-far-above-24",
+      "useGroup": "residential",
+      "roadWidth": { "min": 24, "minExclusive": true, "max": null },
+      "maxFar": 3
+    },
+    {
+      "id": "kmc-com-far-9",
+      "useGroup": ["commercial", "mixed"],
+      "roadWidth": { "min": 0, "max": 9 },
+      "maxFar": 0
+    },
+    {
+      "id": "kmc-com-far-15",
+      "useGroup": ["commercial", "mixed"],
+      "roadWidth": { "min": 9, "minExclusive": true, "max": 15 },
+      "maxFar": 2
+    },
+    {
+      "id": "kmc-com-far-20",
+      "useGroup": ["commercial", "mixed"],
+      "roadWidth": { "min": 15, "minExclusive": true, "max": 20 },
+      "maxFar": 2.25
+    },
+    {
+      "id": "kmc-com-far-24",
+      "useGroup": ["commercial", "mixed"],
+      "roadWidth": { "min": 20, "minExclusive": true, "max": 24 },
+      "maxFar": 2.5
+    },
+    {
+      "id": "kmc-com-far-above-24",
+      "useGroup": ["commercial", "mixed"],
+      "roadWidth": { "min": 24, "minExclusive": true, "max": null },
+      "maxFar": 2.75
+    },
+    {
+      "id": "kmc-ind-far-9",
+      "useGroup": "industrial",
+      "roadWidth": { "min": 0, "max": 9 },
+      "maxFar": 0
+    },
+    {
+      "id": "kmc-ind-far-above-9",
+      "useGroup": "industrial",
+      "roadWidth": { "min": 9, "minExclusive": true, "max": null },
+      "maxFar": 2
+    }
+  ],
+  "setbacks": [
+    {
+      "id": "kmc-res-h7",
+      "useGroup": "residential",
+      "height": { "min": 0, "max": 7 },
+      "front": { "meters": 1.2 },
+      "side1": { "meters": 1.2 },
+      "side2": { "meters": 1.2 },
+      "rear": { "meters": 2 }
+    },
+    {
+      "id": "kmc-res-h10",
+      "useGroup": "residential",
+      "height": { "min": 7, "minExclusive": true, "max": 10 },
+      "front": { "meters": 1.2 },
+      "side1": { "meters": 1.2 },
+      "side2": { "meters": 1.2 },
+      "rear": { "meters": 3 }
+    },
+    {
+      "id": "kmc-res-h12-5",
+      "useGroup": "residential",
+      "height": { "min": 10, "minExclusive": true, "max": 12.5 },
+      "front": { "meters": 1.2 },
+      "side1": { "meters": 1.2 },
+      "side2": { "meters": 1.5 },
+      "rear": { "meters": 3 }
+    },
+    {
+      "id": "kmc-res-h15-5",
+      "useGroup": "residential",
+      "height": { "min": 12.5, "minExclusive": true, "max": 15.5 },
+      "front": { "meters": 2 },
+      "side1": { "meters": 1.5 },
+      "side2": { "meters": 2.5 },
+      "rear": { "meters": 4 }
+    },
+    {
+      "id": "kmc-res-h20",
+      "useGroup": "residential",
+      "height": { "min": 15.5, "minExclusive": true, "max": 20 },
+      "front": { "meters": 3.5 },
+      "side1": { "meters": 4 },
+      "side2": { "meters": 4 },
+      "rear": { "meters": 5 }
+    },
+    {
+      "id": "kmc-res-h25-5",
+      "useGroup": "residential",
+      "height": { "min": 20, "minExclusive": true, "max": 25.5 },
+      "front": { "meters": 5 },
+      "side1": { "meters": 5 },
+      "side2": { "meters": 5 },
+      "rear": { "meters": 6.5 }
+    },
+    {
+      "id": "kmc-res-h40",
+      "useGroup": "residential",
+      "height": { "min": 25.5, "minExclusive": true, "max": 40 },
+      "front": { "meters": 6 },
+      "side1": { "meters": 6.5 },
+      "side2": { "meters": 6.5 },
+      "rear": { "meters": 8.5 }
+    },
+    {
+      "id": "kmc-res-h60",
+      "useGroup": "residential",
+      "height": { "min": 40, "minExclusive": true, "max": 60 },
+      "front": { "meters": 8 },
+      "side1": { "meters": 8 },
+      "side2": { "meters": 8 },
+      "rear": { "meters": 10 }
+    },
+    {
+      "id": "kmc-res-h80",
+      "useGroup": "residential",
+      "height": { "min": 60, "minExclusive": true, "max": 80 },
+      "front": { "meters": 10 },
+      "side1": { "pctOfHeight": 0.15, "maxM": 11 },
+      "side2": { "pctOfHeight": 0.15, "maxM": 11 },
+      "rear": { "meters": 12 }
+    },
+    {
+      "id": "kmc-res-h-above-80",
+      "useGroup": "residential",
+      "height": { "min": 80, "minExclusive": true, "max": null },
+      "front": { "meters": 12 },
+      "side1": { "pctOfHeight": 0.15, "maxM": 14 },
+      "side2": { "pctOfHeight": 0.15, "maxM": 14 },
+      "rear": { "meters": 14 }
+    },
+    {
+      "id": "kmc-com-h10-small",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 0, "max": 10 },
+      "plotArea": { "min": 0, "max": 500 },
+      "front": { "meters": 2 },
+      "side1": { "meters": 1.2 },
+      "side2": { "meters": 4 },
+      "rear": { "meters": 4 }
+    },
+    {
+      "id": "kmc-com-h10-large",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 0, "max": 10 },
+      "plotArea": { "min": 500, "minExclusive": true, "max": null },
+      "front": { "meters": 3 },
+      "side1": { "meters": 3.5 },
+      "side2": { "meters": 4 },
+      "rear": { "meters": 4 }
+    },
+    {
+      "id": "kmc-com-h20",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 10, "minExclusive": true, "max": 20 },
+      "front": { "meters": 4 },
+      "side1": { "meters": 4 },
+      "side2": { "meters": 4 },
+      "rear": { "meters": 5 }
+    },
+    {
+      "id": "kmc-com-h25-5",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 20, "minExclusive": true, "max": 25.5 },
+      "front": { "meters": 5 },
+      "side1": { "meters": 5 },
+      "side2": { "meters": 5 },
+      "rear": { "meters": 6 }
+    },
+    {
+      "id": "kmc-com-h40",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 25.5, "minExclusive": true, "max": 40 },
+      "front": { "meters": 6 },
+      "side1": { "meters": 6.5 },
+      "side2": { "meters": 6.5 },
+      "rear": { "meters": 9 }
+    },
+    {
+      "id": "kmc-com-h60",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 40, "minExclusive": true, "max": 60 },
+      "front": { "meters": 8 },
+      "side1": { "meters": 9 },
+      "side2": { "meters": 9 },
+      "rear": { "meters": 10 }
+    },
+    {
+      "id": "kmc-com-h80",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 60, "minExclusive": true, "max": 80 },
+      "front": { "meters": 10 },
+      "side1": { "pctOfHeight": 0.15 },
+      "side2": { "pctOfHeight": 0.15 },
+      "rear": { "meters": 12 }
+    },
+    {
+      "id": "kmc-com-h-above-80",
+      "useGroup": ["commercial", "mixed"],
+      "height": { "min": 80, "minExclusive": true, "max": null },
+      "front": { "meters": 12 },
+      "side1": { "pctOfHeight": 0.15 },
+      "side2": { "pctOfHeight": 0.15 },
+      "rear": { "meters": 14 }
+    },
+    {
+      "id": "kmc-ind-h10",
+      "useGroup": "industrial",
+      "height": { "min": 0, "max": 10 },
+      "front": { "meters": 5 },
+      "side1": { "meters": 4 },
+      "side2": { "meters": 4 },
+      "rear": { "meters": 4.5 }
+    },
+    {
+      "id": "kmc-ind-h20",
+      "useGroup": "industrial",
+      "height": { "min": 10, "minExclusive": true, "max": 20 },
+      "front": { "meters": 6 },
+      "side1": { "meters": 6.5 },
+      "side2": { "meters": 6.5 },
+      "rear": { "meters": 10 }
+    },
+    {
+      "id": "kmc-ind-h-above-20",
+      "useGroup": "industrial",
+      "height": { "min": 20, "minExclusive": true, "max": null },
+      "front": { "pctOfHeight": 0.2, "minM": 6 },
+      "side1": { "pctOfHeight": 0.2, "minM": 6.5 },
+      "side2": { "pctOfHeight": 0.2, "minM": 6.5 },
+      "rear": { "pctOfHeight": 0.2, "minM": 10 }
+    }
+  ]
+}

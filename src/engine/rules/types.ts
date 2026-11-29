@@ -6,8 +6,8 @@
  * that data and the compliance result. They contain no numeric bylaws — those
  * belong in JSON schemas next to the engine, never in UI components.
  *
- * Every length is meters. Every area is square meters. FAR and coverage are
- * dimensionless ratios (0.5 means 50 percent).
+ * Every length is meters. Every area is square meters. FAR is a dimensionless
+ * ratio (1.75). Ground coverage in a rule book is the published percentage.
  */
 
 /** Municipal authorities covered in Phase 1. */
@@ -37,6 +37,7 @@ export interface Jurisdiction {
  */
 export const BUILDING_USE_GROUPS = [
   "residential",
+  "commercial",
   "educational",
   "institutional",
   "assembly",
@@ -131,6 +132,160 @@ export interface ComplianceCheck {
   limit?: number;
   unit?: ComplianceUnit;
   ruleId?: string;
+}
+
+/**
+ * Use groups the Phase 1 rule books tabulate.
+ * `commercial` covers business and mercantile. `mixed` is the mixed-use column.
+ * Finer occupancies on {@link BuildingUseGroup} are mapped onto these four
+ * before a book is queried.
+ */
+export const REGULATORY_USE_GROUPS = [
+  "residential",
+  "commercial",
+  "industrial",
+  "mixed",
+] as const;
+
+export type RegulatoryUseGroup = (typeof REGULATORY_USE_GROUPS)[number];
+
+/** One use group, or several groups that share a row. */
+export type UseGroupSelector = RegulatoryUseGroup | RegulatoryUseGroup[];
+
+/**
+ * A setback length from a rule table.
+ * Fixed rows set `meters`. Rows written as a percentage of building height set
+ * `pctOfHeight` (0.15 means 15 percent). `minM` and `maxM` encode
+ * "whichever is more" and "whichever is less".
+ */
+export interface SetbackSpec {
+  meters?: number;
+  pctOfHeight?: number;
+  minM?: number;
+  maxM?: number;
+}
+
+/** Inclusive/exclusive interval. A null maximum means the band is open-ended. */
+export interface RuleInterval {
+  min: number;
+  minExclusive?: boolean;
+  max: number | null;
+  maxExclusive?: boolean;
+}
+
+/** One ground-coverage row. Percent is the figure the bylaw publishes, not a ratio. */
+export interface GroundCoverageBand {
+  id: string;
+  useGroup: UseGroupSelector;
+  /** Plot area this row covers, in square meters. */
+  plotArea: RuleInterval;
+  maxGroundCoveragePct: number;
+  /**
+   * When set, coverage is `maxGroundCoveragePct` at the start of `plotArea`
+   * and this value at the end, linearly. Used for the 200–500 sq m interpolation.
+   */
+  interpolateToPct?: number;
+}
+
+/** One FAR row. `maxFar` is the ratio (2.25), not a percent. Zero means not permissible. */
+export interface FarBand {
+  id: string;
+  useGroup: UseGroupSelector;
+  /** Abutting road width, in meters. */
+  roadWidth: RuleInterval;
+  /** Present when the row applies only to a plot-area band, such as an HMC small-plot relaxation. */
+  plotArea?: RuleInterval;
+  maxFar: number;
+}
+
+/** One open-space row. Height and, where the bylaw splits them, plot area. */
+export interface SetbackBand {
+  id: string;
+  useGroup: UseGroupSelector;
+  /** Building height, in meters, measured from plot datum to the highest floor top. */
+  height: RuleInterval;
+  plotArea?: RuleInterval;
+  front: SetbackSpec;
+  rear: SetbackSpec;
+  side1: SetbackSpec;
+  side2: SetbackSpec;
+}
+
+/**
+ * Minimum room size kept for a later room-by-room check.
+ * The plot evaluator does not apply these yet.
+ */
+export interface HabitableRoomMinimums {
+  minAreaSqM: number;
+  minWidthM: number;
+  minHeightM: number;
+  /** Other habitable rooms when the rules treat the first room separately. */
+  furtherRoomMinAreaSqM?: number;
+  furtherRoomMinWidthM?: number;
+  kitchenMinAreaSqM?: number;
+  kitchenMinWidthM?: number;
+  kitchenMinHeightM?: number;
+  kitchenDiningMinAreaSqM?: number;
+  kitchenDiningMinWidthM?: number;
+}
+
+/** Tighter room minima for a plot-size band. First matching override wins. */
+export interface HabitableRoomOverride extends HabitableRoomMinimums {
+  useGroup: UseGroupSelector;
+  plotArea: RuleInterval;
+}
+
+/** Warning copied onto the result when permissible FAR is zero. */
+export interface AccessWarning {
+  useGroup: UseGroupSelector;
+  warning: string;
+}
+
+/**
+ * One authority's lookup tables. Numeric bylaws live here, in JSON,
+ * not in components and not as constants inside the evaluator.
+ */
+export interface RuleBook {
+  id: JurisdictionId;
+  name: string;
+  instrument: string;
+  /** Where the figures come from, including the amendment that changed them. */
+  sourceNote: string;
+  habitableRoom: HabitableRoomMinimums;
+  habitableRoomOverrides?: HabitableRoomOverride[];
+  /** Emitted when the matched FAR row is zero. */
+  accessWarnings: AccessWarning[];
+  groundCoverage: GroundCoverageBand[];
+  far: FarBand[];
+  setbacks: SetbackBand[];
+}
+
+/** Axis-aligned buildable rectangle, in meters, after open spaces are inset. */
+export interface BuildableEnvelope {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Limits for a plot before any walls are drawn.
+ * Lengths are meters. Areas are square meters. `maxFar` is a ratio.
+ * `maxGroundCoveragePct` is the published percentage.
+ */
+export interface PlotComplianceEvaluation {
+  setbacks: {
+    front: number;
+    rear: number;
+    side1: number;
+    side2: number;
+  };
+  maxGroundCoveragePct: number;
+  maxGroundFootprintSqm: number;
+  maxFar: number;
+  maxBuiltUpAreaSqm: number;
+  buildableEnvelope: BuildableEnvelope;
+  warnings: string[];
 }
 
 /** Rolled-up result of evaluating every applicable Phase 1 check for one project. */
