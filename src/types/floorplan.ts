@@ -83,14 +83,22 @@ export interface Opening {
 }
 
 /**
- * A named space on one floor.
- * `polygon` is the inner finished-floor outline in meters (counter-clockwise),
- * inside the wall faces. It is the geometric input a later carpet-area
- * calculation will need; this phase does not derive that area.
+ * A named space on one floor, stored as an axis-aligned rectangle in meters.
+ * `x` and `y` are the south-west corner. `width` runs east, `height` runs north.
+ * `polygon` is that same rectangle, counter-clockwise, so a later carpet-area
+ * calculation can use the outline without a second coordinate system.
  */
 export interface Room {
   id: string;
   name: string;
+  /** Preset key. Drives the inspector type and the canvas fill. */
+  kind: string;
+  /** Flat fill color for the plan. Breach styling replaces it while the room is illegal. */
+  color: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
   polygon: Polygon;
 }
 

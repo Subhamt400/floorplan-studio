@@ -10,9 +10,41 @@
 
 import { temporal, type TemporalState } from "zundo";
 import { create } from "zustand";
+import { rectanglePolygon, snapMeters, snapSize } from "@/engine/geometry/rooms";
 import { evaluatePlotCompliance } from "@/engine/rules/evaluator";
 import type { BuildingUseGroup, PlotComplianceEvaluation } from "@/engine/rules/types";
-import type { Floor, Plot } from "@/types/floorplan";
+import type { Floor, Plot, Room } from "@/types/floorplan";
+
+/** Canvas tools. Pan moves the stage; select edits rooms. */
+export type EditorTool = "select" | "pan";
+
+/**
+ * Starter rooms, sizes in meters, already on the 0.25 m grid.
+ * `addRoom` drops one onto the active floor inside the buildable envelope.
+ */
+export const ROOM_PRESETS = {
+  "master-bedroom": { name: "Master Bedroom", width: 4, height: 4.5, color: "#dbeafe" },
+  bedroom: { name: "Bedroom", width: 3.5, height: 4, color: "#e0e7ff" },
+  living: { name: "Living Room", width: 4.5, height: 5, color: "#fef3c7" },
+  kitchen: { name: "Kitchen", width: 2.5, height: 3.5, color: "#ffedd5" },
+  bathroom: { name: "Bathroom", width: 2, height: 2.5, color: "#cffafe" },
+  staircase: { name: "Staircase", width: 2.5, height: 3.5, color: "#e4e4e7" },
+  shopfront: { name: "Shopfront", width: 4, height: 4, color: "#fce7f3" },
+  parking: { name: "Car Parking", width: 2.5, height: 5, color: "#dcfce7" },
+} as const;
+
+export type RoomPreset = keyof typeof ROOM_PRESETS;
+
+/** Rectangle fields the canvas may change. Coordinates are meters. */
+export interface RoomUpdate {
+  name?: string;
+  kind?: RoomPreset;
+  color?: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
 
 /** Length labels use ft or m. Katha is the area label for plot area. */
 export type DisplayUnit = "ft" | "m" | "katha";
@@ -40,6 +72,10 @@ interface FloorplanState extends DocumentSnapshot {
   displayUnit: DisplayUnit;
   wizardCompleted: boolean;
   compliance: PlotComplianceEvaluation;
+  selectedRoomId: string | null;
+  /** When true, room moves and sizes land on the 0.25 m grid. */
+  snapToGrid: boolean;
+  activeTool: EditorTool;
 }
 
 interface FloorplanActions {
@@ -47,6 +83,13 @@ interface FloorplanActions {
   setDisplayUnit: (unit: DisplayUnit) => void;
   completeWizard: () => void;
   resetWizard: () => void;
+  addRoom: (preset: RoomPreset) => void;
+  updateRoom: (id: string, partial: RoomUpdate) => void;
+  deleteRoom: (id: string) => void;
+  selectRoom: (id: string | null) => void;
+  setActiveFloor: (floorId: string) => void;
+  setActiveTool: (tool: EditorTool) => void;
+  toggleSnap: () => void;
 }
 
 export type FloorplanStore = FloorplanState & FloorplanActions;
@@ -100,6 +143,9 @@ export const useFloorplanStore = create<FloorplanStore>()(
       displayUnit: "m",
       wizardCompleted: false,
       compliance: complianceFor(initialDocument),
+      selectedRoomId: null,
+      snapToGrid: true,
+      activeTool: "select",
 
       setPlotConfig: (config) => {
         const current = get();
@@ -107,6 +153,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
           plot: config.plot,
           buildingUse: config.buildingUse,
           ...resolveFloors(config, current),
+          selectedRoomId: null,
         });
       },
 
@@ -123,8 +170,77 @@ export const useFloorplanStore = create<FloorplanStore>()(
         set({
           ...document,
           wizardCompleted: false,
+          selectedRoomId: null,
+          activeTool: "select",
         });
         useFloorplanStore.temporal.getState().clear();
+      },
+
+      addRoom: (preset) => {
+        const state = get();
+        const floor = state.floors.find((item) => item.id === state.activeFloorId);
+        if (!floor) {
+          return;
+        }
+        const spec = ROOM_PRESETS[preset];
+        const room = createRoom(preset, spec, floor.rooms, state.compliance.buildableEnvelope, state.snapToGrid);
+        set({
+          floors: replaceFloor(state.floors, floor.id, { rooms: [...floor.rooms, room] }),
+          selectedRoomId: room.id,
+        });
+      },
+
+      updateRoom: (id, partial) => {
+        const state = get();
+        const located = findRoom(state.floors, id);
+        if (!located) {
+          return;
+        }
+        const next = applyRoomUpdate(located.room, partial, state.snapToGrid);
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            rooms: located.floor.rooms.map((room) => (room.id === id ? next : room)),
+          }),
+        });
+      },
+
+      deleteRoom: (id) => {
+        const state = get();
+        const located = findRoom(state.floors, id);
+        if (!located) {
+          return;
+        }
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            rooms: located.floor.rooms.filter((room) => room.id !== id),
+          }),
+          selectedRoomId: state.selectedRoomId === id ? null : state.selectedRoomId,
+        });
+      },
+
+      selectRoom: (selectedRoomId) => {
+        set({ selectedRoomId });
+      },
+
+      setActiveFloor: (floorId) => {
+        const state = get();
+        if (!state.floors.some((floor) => floor.id === floorId)) {
+          return;
+        }
+        const floor = state.floors.find((item) => item.id === floorId);
+        const selectionStillVisible = floor?.rooms.some((room) => room.id === state.selectedRoomId) ?? false;
+        set({
+          activeFloorId: floorId,
+          selectedRoomId: selectionStillVisible ? state.selectedRoomId : null,
+        });
+      },
+
+      setActiveTool: (activeTool) => {
+        set({ activeTool });
+      },
+
+      toggleSnap: () => {
+        set({ snapToGrid: !get().snapToGrid });
       },
     }),
     {
@@ -145,6 +261,13 @@ export const useFloorplanStore = create<FloorplanStore>()(
 );
 
 useFloorplanStore.subscribe((state, previous) => {
+  if (state.floors !== previous.floors || state.activeFloorId !== previous.activeFloorId) {
+    const floor = state.floors.find((item) => item.id === state.activeFloorId);
+    const selectionExists = floor?.rooms.some((room) => room.id === state.selectedRoomId) ?? false;
+    if (state.selectedRoomId && !selectionExists) {
+      useFloorplanStore.setState({ selectedRoomId: null });
+    }
+  }
   if (
     state.plot === previous.plot &&
     state.buildingUse === previous.buildingUse &&
@@ -156,5 +279,87 @@ useFloorplanStore.subscribe((state, previous) => {
     compliance: complianceFor(state),
   });
 });
+
+function replaceFloor(floors: Floor[], floorId: string, patch: Partial<Floor>): Floor[] {
+  return floors.map((floor) => (floor.id === floorId ? { ...floor, ...patch } : floor));
+}
+
+function findRoom(floors: readonly Floor[], roomId: string): { floor: Floor; room: Room } | null {
+  for (const floor of floors) {
+    const room = floor.rooms.find((item) => item.id === roomId);
+    if (room) {
+      return { floor, room };
+    }
+  }
+  return null;
+}
+
+function createRoom(
+  kind: RoomPreset,
+  spec: (typeof ROOM_PRESETS)[RoomPreset],
+  existing: readonly Room[],
+  envelope: PlotComplianceEvaluation["buildableEnvelope"],
+  snap: boolean,
+): Room {
+  const size = { width: snapSize(spec.width, snap), height: snapSize(spec.height, snap) };
+  const spot = findOpenSpot(existing, size.width, size.height, envelope, snap);
+  return roomFromRect(kind, spec.name, spec.color, spot.x, spot.y, size.width, size.height);
+}
+
+function roomFromRect(kind: string, name: string, color: string, x: number, y: number, width: number, height: number): Room {
+  return {
+    id: `room-${crypto.randomUUID()}`,
+    name,
+    kind,
+    color,
+    x,
+    y,
+    width,
+    height,
+    polygon: rectanglePolygon(x, y, width, height),
+  };
+}
+
+function applyRoomUpdate(room: Room, partial: RoomUpdate, snap: boolean): Room {
+  const x = partial.x === undefined ? room.x : snapMeters(partial.x, snap);
+  const y = partial.y === undefined ? room.y : snapMeters(partial.y, snap);
+  const width = partial.width === undefined ? room.width : snapSize(partial.width, snap);
+  const height = partial.height === undefined ? room.height : snapSize(partial.height, snap);
+  return {
+    ...room,
+    name: partial.name ?? room.name,
+    kind: partial.kind ?? room.kind,
+    color: partial.color ?? room.color,
+    x,
+    y,
+    width,
+    height,
+    polygon: rectanglePolygon(x, y, width, height),
+  };
+}
+
+function findOpenSpot(
+  existing: readonly Room[],
+  width: number,
+  height: number,
+  envelope: PlotComplianceEvaluation["buildableEnvelope"],
+  snap: boolean,
+): { x: number; y: number } {
+  const originX = envelope.width > 0 ? envelope.x : 0;
+  const originY = envelope.height > 0 ? envelope.y : 0;
+  for (let index = 0; index < 48; index += 1) {
+    const x = snapMeters(originX + (index % 8) * 0.25, snap);
+    const y = snapMeters(originY + Math.floor(index / 8) * 0.25, snap);
+    const blocked = existing.some((room) => overlaps(room, x, y, width, height));
+    if (!blocked) {
+      return { x, y };
+    }
+  }
+  return { x: snapMeters(originX, snap), y: snapMeters(originY, snap) };
+}
+
+function overlaps(room: Room, x: number, y: number, width: number, height: number): boolean {
+  return x < room.x + room.width && x + width > room.x && y < room.y + room.height && y + height > room.y;
+}
 
 export type FloorplanHistory = TemporalState<DocumentSnapshot>;

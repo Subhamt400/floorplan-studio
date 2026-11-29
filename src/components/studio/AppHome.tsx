@@ -1,10 +1,10 @@
 "use client";
 
 import { PlotSetupWizard } from "@/components/wizard/PlotSetupWizard";
-import { StudioShell } from "@/components/studio/StudioShell";
+import { StudioWorkspace } from "@/components/studio/StudioWorkspace";
 import { useFloorplanStore } from "@/store/useFloorplanStore";
 
 export function AppHome() {
   const wizardCompleted = useFloorplanStore((state) => state.wizardCompleted);
-  return wizardCompleted ? <StudioShell /> : <PlotSetupWizard />;
+  return wizardCompleted ? <StudioWorkspace /> : <PlotSetupWizard />;
 }
