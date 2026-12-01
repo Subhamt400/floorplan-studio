@@ -10,13 +10,15 @@
 
 import { temporal, type TemporalState } from "zundo";
 import { create } from "zustand";
+import { clampOpening, DEFAULT_SWING } from "@/engine/geometry/openings";
 import { rectanglePolygon, snapMeters, snapSize } from "@/engine/geometry/rooms";
+import { resolveWalls, thicknessFor } from "@/engine/geometry/walls";
 import { evaluatePlotCompliance } from "@/engine/rules/evaluator";
 import type { BuildingUseGroup, PlotComplianceEvaluation } from "@/engine/rules/types";
-import type { Floor, Plot, Room } from "@/types/floorplan";
+import type { Floor, Opening, OpeningEdge, OpeningType, Plot, Room, SwingDirection, WallKind } from "@/types/floorplan";
 
-/** Canvas tools. Pan moves the stage; select edits rooms. */
-export type EditorTool = "select" | "pan";
+/** Canvas tools. Pan moves the stage. Door and window place openings on a wall. */
+export type EditorTool = "select" | "pan" | "door" | "window";
 
 /**
  * Starter rooms, sizes in meters, already on the 0.25 m grid.
@@ -34,6 +36,24 @@ export const ROOM_PRESETS = {
 } as const;
 
 export type RoomPreset = keyof typeof ROOM_PRESETS;
+
+/** Fields written when an opening is created or edited. Lengths stay in meters. */
+export interface OpeningDraft {
+  roomId: string;
+  edge: OpeningEdge;
+  type: OpeningType;
+  offsetMeters: number;
+  widthMeters: number;
+  swingDirection?: SwingDirection;
+}
+
+export interface OpeningUpdate {
+  edge?: OpeningEdge;
+  type?: OpeningType;
+  offsetMeters?: number;
+  widthMeters?: number;
+  swingDirection?: SwingDirection;
+}
 
 /** Rectangle fields the canvas may change. Coordinates are meters. */
 export interface RoomUpdate {
@@ -73,6 +93,7 @@ interface FloorplanState extends DocumentSnapshot {
   wizardCompleted: boolean;
   compliance: PlotComplianceEvaluation;
   selectedRoomId: string | null;
+  selectedOpeningId: string | null;
   /** When true, room moves and sizes land on the 0.25 m grid. */
   snapToGrid: boolean;
   activeTool: EditorTool;
@@ -87,6 +108,11 @@ interface FloorplanActions {
   updateRoom: (id: string, partial: RoomUpdate) => void;
   deleteRoom: (id: string) => void;
   selectRoom: (id: string | null) => void;
+  addOpening: (draft: OpeningDraft) => void;
+  updateOpening: (id: string, partial: OpeningUpdate) => void;
+  deleteOpening: (id: string) => void;
+  selectOpening: (id: string | null) => void;
+  setWallKind: (wallId: string, kind: WallKind) => void;
   setActiveFloor: (floorId: string) => void;
   setActiveTool: (tool: EditorTool) => void;
   toggleSnap: () => void;
@@ -144,6 +170,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
       wizardCompleted: false,
       compliance: complianceFor(initialDocument),
       selectedRoomId: null,
+      selectedOpeningId: null,
       snapToGrid: true,
       activeTool: "select",
 
@@ -154,6 +181,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
           buildingUse: config.buildingUse,
           ...resolveFloors(config, current),
           selectedRoomId: null,
+          selectedOpeningId: null,
         });
       },
 
@@ -171,6 +199,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
           ...document,
           wizardCompleted: false,
           selectedRoomId: null,
+          selectedOpeningId: null,
           activeTool: "select",
         });
         useFloorplanStore.temporal.getState().clear();
@@ -185,7 +214,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
         const spec = ROOM_PRESETS[preset];
         const room = createRoom(preset, spec, floor.rooms, state.compliance.buildableEnvelope, state.snapToGrid);
         set({
-          floors: replaceFloor(state.floors, floor.id, { rooms: [...floor.rooms, room] }),
+          floors: replaceFloor(state.floors, floor.id, withResolvedWalls(floor, [...floor.rooms, room])),
           selectedRoomId: room.id,
         });
       },
@@ -197,9 +226,11 @@ export const useFloorplanStore = create<FloorplanStore>()(
           return;
         }
         const next = applyRoomUpdate(located.room, partial, state.snapToGrid);
+        const rooms = located.floor.rooms.map((room) => (room.id === id ? next : room));
         set({
           floors: replaceFloor(state.floors, located.floor.id, {
-            rooms: located.floor.rooms.map((room) => (room.id === id ? next : room)),
+            ...withResolvedWalls(located.floor, rooms),
+            openings: located.floor.openings.map((opening) => (opening.roomId === id ? clampOpening(next, opening) : opening)),
           }),
         });
       },
@@ -210,16 +241,94 @@ export const useFloorplanStore = create<FloorplanStore>()(
         if (!located) {
           return;
         }
+        const rooms = located.floor.rooms.filter((room) => room.id !== id);
         set({
           floors: replaceFloor(state.floors, located.floor.id, {
-            rooms: located.floor.rooms.filter((room) => room.id !== id),
+            ...withResolvedWalls(located.floor, rooms),
+            openings: located.floor.openings.filter((opening) => opening.roomId !== id),
           }),
           selectedRoomId: state.selectedRoomId === id ? null : state.selectedRoomId,
+          selectedOpeningId: located.floor.openings.some((opening) => opening.id === state.selectedOpeningId && opening.roomId === id)
+            ? null
+            : state.selectedOpeningId,
         });
       },
 
       selectRoom: (selectedRoomId) => {
-        set({ selectedRoomId });
+        set({ selectedRoomId, selectedOpeningId: null });
+      },
+
+      addOpening: (draft) => {
+        const state = get();
+        const located = findRoom(state.floors, draft.roomId);
+        if (!located || located.floor.id !== state.activeFloorId) return;
+        const opening = clampOpening(located.room, {
+          id: `opening-${crypto.randomUUID()}`,
+          roomId: draft.roomId,
+          edge: draft.edge,
+          type: draft.type,
+          offsetMeters: draft.offsetMeters,
+          widthMeters: draft.widthMeters,
+          swingDirection: draft.type === "door" ? (draft.swingDirection ?? DEFAULT_SWING) : undefined,
+        });
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            openings: [...located.floor.openings, opening],
+          }),
+          selectedOpeningId: opening.id,
+          selectedRoomId: null,
+        });
+      },
+
+      updateOpening: (id, partial) => {
+        const state = get();
+        const located = findOpening(state.floors, id);
+        if (!located) return;
+        const next = clampOpening(located.room, {
+          ...located.opening,
+          ...partial,
+          swingDirection: (partial.type ?? located.opening.type) === "window" ? undefined : (partial.swingDirection ?? located.opening.swingDirection ?? DEFAULT_SWING),
+        });
+        if (state.snapToGrid && partial.offsetMeters !== undefined) {
+          next.offsetMeters = clampOpening(located.room, { ...next, offsetMeters: snapMeters(next.offsetMeters, true) }).offsetMeters;
+        }
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            openings: located.floor.openings.map((opening) => (opening.id === id ? next : opening)),
+          }),
+        });
+      },
+
+      deleteOpening: (id) => {
+        const state = get();
+        const located = findOpening(state.floors, id);
+        if (!located) return;
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            openings: located.floor.openings.filter((opening) => opening.id !== id),
+          }),
+          selectedOpeningId: state.selectedOpeningId === id ? null : state.selectedOpeningId,
+        });
+      },
+
+      selectOpening: (selectedOpeningId) => {
+        set({ selectedOpeningId, selectedRoomId: selectedOpeningId ? null : get().selectedRoomId });
+      },
+
+      setWallKind: (wallId, kind) => {
+        const state = get();
+        for (const floor of state.floors) {
+          const walls = resolveWalls(floor.rooms, floor.walls);
+          if (!walls.some((wall) => wall.id === wallId)) continue;
+          set({
+            floors: replaceFloor(state.floors, floor.id, {
+              walls: walls.map((wall) =>
+                wall.id === wallId ? { ...wall, kind, thicknessM: thicknessFor(kind), manual: true } : wall,
+              ),
+            }),
+          });
+          return;
+        }
       },
 
       setActiveFloor: (floorId) => {
@@ -229,9 +338,11 @@ export const useFloorplanStore = create<FloorplanStore>()(
         }
         const floor = state.floors.find((item) => item.id === floorId);
         const selectionStillVisible = floor?.rooms.some((room) => room.id === state.selectedRoomId) ?? false;
+        const openingStillVisible = floor?.openings.some((opening) => opening.id === state.selectedOpeningId) ?? false;
         set({
           activeFloorId: floorId,
           selectedRoomId: selectionStillVisible ? state.selectedRoomId : null,
+          selectedOpeningId: openingStillVisible ? state.selectedOpeningId : null,
         });
       },
 
@@ -263,6 +374,10 @@ export const useFloorplanStore = create<FloorplanStore>()(
 useFloorplanStore.subscribe((state, previous) => {
   if (state.floors !== previous.floors || state.activeFloorId !== previous.activeFloorId) {
     const floor = state.floors.find((item) => item.id === state.activeFloorId);
+    const openingExists = floor?.openings.some((opening) => opening.id === state.selectedOpeningId) ?? false;
+    if (state.selectedOpeningId && !openingExists) {
+      useFloorplanStore.setState({ selectedOpeningId: null });
+    }
     const selectionExists = floor?.rooms.some((room) => room.id === state.selectedRoomId) ?? false;
     if (state.selectedRoomId && !selectionExists) {
       useFloorplanStore.setState({ selectedRoomId: null });
@@ -284,12 +399,26 @@ function replaceFloor(floors: Floor[], floorId: string, patch: Partial<Floor>): 
   return floors.map((floor) => (floor.id === floorId ? { ...floor, ...patch } : floor));
 }
 
+function withResolvedWalls(floor: Floor, rooms: Room[]): Partial<Floor> {
+  return { rooms, walls: resolveWalls(rooms, floor.walls) };
+}
+
 function findRoom(floors: readonly Floor[], roomId: string): { floor: Floor; room: Room } | null {
   for (const floor of floors) {
     const room = floor.rooms.find((item) => item.id === roomId);
     if (room) {
       return { floor, room };
     }
+  }
+  return null;
+}
+
+function findOpening(floors: readonly Floor[], openingId: string): { floor: Floor; room: Room; opening: Opening } | null {
+  for (const floor of floors) {
+    const opening = floor.openings.find((item) => item.id === openingId);
+    if (!opening) continue;
+    const room = floor.rooms.find((item) => item.id === opening.roomId);
+    if (room) return { floor, room, opening };
   }
   return null;
 }

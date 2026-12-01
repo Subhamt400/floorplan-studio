@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  AppWindow,
+  DoorOpen,
+  FileDown,
   Fullscreen,
   Hand,
   Magnet,
@@ -19,16 +22,41 @@ import { requestCanvasCommand } from "@/components/canvas/canvasCommands";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatLength, measurePlot, toMeters } from "@/components/wizard/draft";
+import { formatLength, facingFromEdge, measurePlot, toMeters } from "@/components/wizard/draft";
 import { checkFloorCompliance } from "@/engine/geometry/complianceCheck";
+import { edgeFrame } from "@/engine/geometry/openings";
 import { convertLength, type LengthUnit } from "@/engine/geometry/units";
+import { resolveWalls, wallsOnRoom, type RoomSide } from "@/engine/geometry/walls";
 import { cn } from "@/lib/utils";
-import { ROOM_PRESETS, useFloorplanStore, type DisplayUnit, type RoomPreset } from "@/store/useFloorplanStore";
-import type { Room } from "@/types/floorplan";
+import { ROOM_PRESETS, useFloorplanStore, type DisplayUnit, type OpeningUpdate, type RoomPreset } from "@/store/useFloorplanStore";
+import type { Opening, OpeningEdge, Room, SwingDirection } from "@/types/floorplan";
 
 const PRESET_ORDER = Object.keys(ROOM_PRESETS) as RoomPreset[];
 
 const TYPE_ITEMS = Object.fromEntries(PRESET_ORDER.map((key) => [key, ROOM_PRESETS[key].name]));
+
+const SIDE_LABEL: Record<RoomSide, string> = {
+  south: "South",
+  east: "East",
+  north: "North",
+  west: "West",
+};
+
+const SIDE_ORDER: RoomSide[] = ["south", "east", "north", "west"];
+
+const EDGE_LABEL: Record<OpeningEdge, string> = {
+  bottom: "South wall",
+  right: "East wall",
+  top: "North wall",
+  left: "West wall",
+};
+
+const SWINGS: { id: SwingDirection; label: string }[] = [
+  { id: "inward-left", label: "In · left" },
+  { id: "inward-right", label: "In · right" },
+  { id: "outward-left", label: "Out · left" },
+  { id: "outward-right", label: "Out · right" },
+];
 
 const JURISDICTION_LABEL: Record<string, string> = {
   kmc: "KMC",
@@ -36,13 +64,29 @@ const JURISDICTION_LABEL: Record<string, string> = {
   "wb-municipal-2007": "WB Municipality",
 };
 
+const USE_LABEL: Record<string, string> = {
+  residential: "Residential",
+  commercial: "Commercial",
+  educational: "Educational",
+  institutional: "Institutional",
+  assembly: "Assembly",
+  business: "Business",
+  mercantile: "Mercantile",
+  industrial: "Industrial",
+  storage: "Storage",
+  hazardous: "Hazardous",
+  mixed: "Mixed-use",
+};
+
 export function StudioWorkspace() {
   const plot = useFloorplanStore((state) => state.plot);
+  const buildingUse = useFloorplanStore((state) => state.buildingUse);
   const floors = useFloorplanStore((state) => state.floors);
   const activeFloorId = useFloorplanStore((state) => state.activeFloorId);
   const compliance = useFloorplanStore((state) => state.compliance);
   const displayUnit = useFloorplanStore((state) => state.displayUnit);
   const selectedRoomId = useFloorplanStore((state) => state.selectedRoomId);
+  const selectedOpeningId = useFloorplanStore((state) => state.selectedOpeningId);
   const activeTool = useFloorplanStore((state) => state.activeTool);
   const snapToGrid = useFloorplanStore((state) => state.snapToGrid);
   const setDisplayUnit = useFloorplanStore((state) => state.setDisplayUnit);
@@ -51,6 +95,8 @@ export function StudioWorkspace() {
   const toggleSnap = useFloorplanStore((state) => state.toggleSnap);
   const addRoom = useFloorplanStore((state) => state.addRoom);
   const deleteRoom = useFloorplanStore((state) => state.deleteRoom);
+  const updateOpening = useFloorplanStore((state) => state.updateOpening);
+  const deleteOpening = useFloorplanStore((state) => state.deleteOpening);
 
   const canUndo = useStore(useFloorplanStore.temporal, (state) => state.pastStates.length > 0);
   const canRedo = useStore(useFloorplanStore.temporal, (state) => state.futureStates.length > 0);
@@ -58,6 +104,8 @@ export function StudioWorkspace() {
   const activeFloor = floors.find((floor) => floor.id === activeFloorId) ?? null;
   const rooms = activeFloor?.rooms ?? [];
   const selected = rooms.find((room) => room.id === selectedRoomId) ?? null;
+  const selectedOpening = activeFloor?.openings.find((opening) => opening.id === selectedOpeningId) ?? null;
+  const openingRoom = selectedOpening ? (rooms.find((room) => room.id === selectedOpening.roomId) ?? null) : null;
 
   const roomCheck = useMemo(
     () => checkFloorCompliance(rooms, floors, plot.areaSqM, compliance.buildableEnvelope),
@@ -82,10 +130,15 @@ export function StudioWorkspace() {
       }
       if (isTypingTarget(event.target)) return;
       if (event.key === "Delete" || event.key === "Backspace") {
-        const id = useFloorplanStore.getState().selectedRoomId;
-        if (!id) return;
+        const state = useFloorplanStore.getState();
+        if (state.selectedOpeningId) {
+          event.preventDefault();
+          state.deleteOpening(state.selectedOpeningId);
+          return;
+        }
+        if (!state.selectedRoomId) return;
         event.preventDefault();
-        useFloorplanStore.getState().deleteRoom(id);
+        state.deleteRoom(state.selectedRoomId);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -98,6 +151,34 @@ export function StudioWorkspace() {
     measured == null
       ? "Plot size not set"
       : `${formatLength(convertLength(measured.widthM, "m", lengthUnit))} × ${formatLength(convertLength(measured.depthM, "m", lengthUnit))} ${lengthUnit}`;
+
+  const [exporting, setExporting] = useState(false);
+
+  async function onExportBlueprint() {
+    if (!activeFloor || exporting) return;
+    setExporting(true);
+    try {
+      const { exportBlueprintPdf } = await import("@/engine/export/blueprintPdf");
+      await exportBlueprintPdf({
+        projectName: plot.name,
+        floorName: activeFloor.name,
+        jurisdiction: JURISDICTION_LABEL[plot.jurisdictionId] ?? plot.jurisdictionId,
+        buildingUse: USE_LABEL[buildingUse] ?? buildingUse,
+        roadFacing: facingFromEdge(plot.frontEdgeIndex),
+        plotAreaSqM: plot.areaSqM,
+        setbacks: compliance.setbacks,
+        usedGroundCoveragePct: roomCheck.usedGroundCoveragePct,
+        maxGroundCoveragePct: compliance.maxGroundCoveragePct,
+        usedFar: roomCheck.usedFar,
+        maxFar: compliance.maxFar,
+        warnings: compliance.warnings,
+        setbackBreaches: roomCheck.breachingRoomIds.length,
+        rooms: activeFloor.rooms.map((room) => ({ name: room.name, widthM: room.width, heightM: room.height })),
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const breaches = roomCheck.breachingRoomIds.length;
   const coverageOver = roomCheck.usedGroundCoveragePct > compliance.maxGroundCoveragePct + 0.05;
@@ -157,6 +238,10 @@ export function StudioWorkspace() {
             value={`${formatRatio(roomCheck.usedFar)} / ${formatRatio(compliance.maxFar)}`}
             tone={farOver ? "bad" : "neutral"}
           />
+          <Button type="button" variant="outline" size="sm" disabled={exporting || !activeFloor} onClick={() => void onExportBlueprint()}>
+            <FileDown />
+            Export Blueprint PDF
+          </Button>
         </div>
 
         <div className="flex items-center justify-end gap-1.5">
@@ -206,6 +291,12 @@ export function StudioWorkspace() {
               <DockButton label="Pan" pressed={activeTool === "pan"} onClick={() => setActiveTool("pan")}>
                 <Hand />
               </DockButton>
+              <DockButton label="Door" pressed={activeTool === "door"} onClick={() => setActiveTool("door")}>
+                <DoorOpen />
+              </DockButton>
+              <DockButton label="Window" pressed={activeTool === "window"} onClick={() => setActiveTool("window")}>
+                <AppWindow />
+              </DockButton>
               <span className="mx-1 h-4 w-px bg-border" />
               <DockButton label="Zoom in" onClick={() => requestCanvasCommand("zoom-in")}>
                 <ZoomIn />
@@ -224,7 +315,16 @@ export function StudioWorkspace() {
           </div>
         </div>
 
-        {selected ? (
+        {selectedOpening && openingRoom ? (
+          <OpeningInspector
+            opening={selectedOpening}
+            room={openingRoom}
+            unit={displayUnit}
+            snapToGrid={snapToGrid}
+            onChange={(partial) => updateOpening(selectedOpening.id, partial)}
+            onDelete={() => deleteOpening(selectedOpening.id)}
+          />
+        ) : selected ? (
           <RoomInspector room={selected} unit={displayUnit} onDelete={() => deleteRoom(selected.id)} />
         ) : null}
       </div>
@@ -234,8 +334,13 @@ export function StudioWorkspace() {
 
 function RoomInspector({ room, unit, onDelete }: { room: Room; unit: DisplayUnit; onDelete: () => void }) {
   const updateRoom = useFloorplanStore((state) => state.updateRoom);
+  const setWallKind = useFloorplanStore((state) => state.setWallKind);
+  const floors = useFloorplanStore((state) => state.floors);
   const lengthUnit: LengthUnit = unit === "ft" ? "ft" : "m";
   const preset = isPreset(room.kind) ? room.kind : "living";
+  const floor = floors.find((item) => item.rooms.some((candidate) => candidate.id === room.id));
+  const edges = floor ? wallsOnRoom(room, resolveWalls(floor.rooms, floor.walls)) : [];
+  const ordered = [...edges].sort((a, b) => SIDE_ORDER.indexOf(a.side) - SIDE_ORDER.indexOf(b.side) || a.wall.start.x - b.wall.start.x || a.wall.start.y - b.wall.start.y);
 
   return (
     <aside className="flex w-full shrink-0 flex-col gap-4 border-t border-border bg-background p-4 md:w-72 md:border-t-0 md:border-l">
@@ -296,9 +401,117 @@ function RoomInspector({ room, unit, onDelete }: { room: Room; unit: DisplayUnit
           onCommit={(height) => updateRoom(room.id, { height })}
         />
       </div>
+      <div className="grid gap-2">
+        <p className="text-xs text-muted-foreground">Walls</p>
+        {ordered.map((edge) => {
+          const sameSide = ordered.filter((item) => item.side === edge.side);
+          const sideIndex = sameSide.findIndex((item) => item.wall.id === edge.wall.id);
+          const label = sameSide.length > 1 ? `${SIDE_LABEL[edge.side]} ${sideIndex + 1}` : SIDE_LABEL[edge.side];
+          return (
+            <div key={edge.wall.id} className="flex items-center justify-between gap-2">
+              <span className="text-xs">{label}</span>
+              <div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label={`${label} wall type`}>
+                <WallKindButton
+                  pressed={edge.wall.kind === "external"}
+                  onClick={() => setWallKind(edge.wall.id, "external")}
+                >
+                  External
+                </WallKindButton>
+                <WallKindButton
+                  pressed={edge.wall.kind === "internal_partition"}
+                  onClick={() => setWallKind(edge.wall.id, "internal_partition")}
+                >
+                  Partition
+                </WallKindButton>
+              </div>
+            </div>
+          );
+        })}
+      </div>
       <Button type="button" variant="destructive" className="mt-auto" onClick={onDelete}>
         <Trash2 />
         Delete room
+      </Button>
+    </aside>
+  );
+}
+
+function OpeningInspector({
+  opening,
+  room,
+  unit,
+  snapToGrid,
+  onChange,
+  onDelete,
+}: {
+  opening: Opening;
+  room: Room;
+  unit: DisplayUnit;
+  snapToGrid: boolean;
+  onChange: (partial: OpeningUpdate) => void;
+  onDelete: () => void;
+}) {
+  const lengthUnit: LengthUnit = unit === "ft" ? "ft" : "m";
+  const edgeLength = edgeFrame(room, opening.edge).length;
+  const maxOffset = Math.max(0, edgeLength - opening.widthMeters);
+  const swing = opening.swingDirection ?? "inward-left";
+
+  return (
+    <aside className="flex w-full shrink-0 flex-col gap-4 border-t border-border bg-background p-4 md:w-72 md:border-t-0 md:border-l">
+      <div>
+        <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Inspector</p>
+        <p className="text-sm font-semibold tracking-tight">{opening.type === "door" ? "Door" : "Window"}</p>
+        <p className="text-xs text-muted-foreground">{EDGE_LABEL[opening.edge]}</p>
+      </div>
+      <LengthField
+        key={`${opening.id}-w-${lengthUnit}`}
+        label="Width"
+        meters={opening.widthMeters}
+        unit={lengthUnit}
+        onCommit={(widthMeters) => onChange({ widthMeters })}
+      />
+      <label className="grid gap-1.5">
+        <span className="flex items-center justify-between text-xs text-muted-foreground">
+          Position along wall
+          <span className="tabular-nums text-foreground">
+            {formatLength(convertLength(opening.offsetMeters, "m", lengthUnit))} {lengthUnit}
+          </span>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={maxOffset}
+          step={snapToGrid ? 0.25 : 0.01}
+          value={Math.min(opening.offsetMeters, maxOffset)}
+          aria-label="Position along wall"
+          className="w-full accent-foreground"
+          onChange={(event) => onChange({ offsetMeters: Number(event.target.value) })}
+        />
+      </label>
+      {opening.type === "door" ? (
+        <div className="grid gap-1.5">
+          <p className="text-xs text-muted-foreground">Swing</p>
+          <div className="grid grid-cols-2 gap-1">
+            {SWINGS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={swing === item.id}
+                className={cn(
+                  "h-7 rounded-md px-2 text-xs",
+                  swing === item.id ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-muted/80",
+                )}
+                onClick={() => onChange({ swingDirection: item.id })}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <Button type="button" variant="destructive" className="mt-auto" onClick={onDelete}>
+        <Trash2 />
+        Delete {opening.type}
       </Button>
     </aside>
   );
@@ -422,6 +635,22 @@ function DockButton({
       className={cn(
         "inline-flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4",
         pressed && "bg-foreground text-background hover:bg-foreground hover:text-background",
+      )}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+function WallKindButton({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      className={cn(
+        "h-6 rounded-md px-2 text-[11px] font-medium",
+        pressed ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
       )}
       onClick={onClick}
     >

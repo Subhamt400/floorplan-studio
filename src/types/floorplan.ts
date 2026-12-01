@@ -62,24 +62,40 @@ export interface Wall {
   thicknessM: number;
   start: Point;
   end: Point;
+  /**
+   * Set when the editor overrides the automatic perimeter rule.
+   * Absent or false means `kind` was inferred from the room footprint.
+   */
+  manual?: boolean;
 }
 
-/** Door or window cut into a wall. Both are openings so schedule and area rules can share one list. */
-export type OpeningKind = "door" | "window";
+/** Door or window cut into a room edge. Both are openings so the plan symbol and a later schedule can share one list. */
+export type OpeningType = "door" | "window";
+
+/** Room edge in plan. Top is north, right is east, bottom is south, left is west. */
+export type OpeningEdge = "top" | "right" | "bottom" | "left";
 
 /**
- * An opening measured along its parent wall.
- * `offsetM` is the distance from `wall.start` to the opening's start, along
- * the centerline, in meters. `sillHeightM` is zero for a typical door.
+ * Which way a door leaf opens.
+ * `left` hinges at the start of the edge (west on horizontal edges, south on vertical edges).
+ * `right` hinges at the other jamb. Inward swings into the room.
+ */
+export type SwingDirection = "inward-left" | "inward-right" | "outward-left" | "outward-right";
+
+/**
+ * An opening on one room edge.
+ * `offsetMeters` is the distance from the edge start to the opening start.
+ * Horizontal edges start at the west end. Vertical edges start at the south end.
+ * `widthMeters` is the clear width along that edge.
  */
 export interface Opening {
   id: string;
-  wallId: string;
-  kind: OpeningKind;
-  offsetM: number;
-  widthM: number;
-  heightM: number;
-  sillHeightM: number;
+  roomId: string;
+  edge: OpeningEdge;
+  type: OpeningType;
+  offsetMeters: number;
+  widthMeters: number;
+  swingDirection?: SwingDirection;
 }
 
 /**

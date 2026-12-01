@@ -6,13 +6,16 @@ import { Group, Layer, Line, Rect, Stage, Text, Transformer } from "react-konva"
 import { checkFloorCompliance } from "@/engine/geometry/complianceCheck";
 import { boundingBox, type PlotSide } from "@/engine/geometry/polygon";
 import { SNAP_STEP_M, snapMeters, snapSize } from "@/engine/geometry/rooms";
+import { DOOR_WIDTH_M, nearestEdge, openingOffset, openingSymbol, thicknessOnEdge, WINDOW_WIDTH_M } from "@/engine/geometry/openings";
+import { resolveWalls, wallBounds } from "@/engine/geometry/walls";
 import { convertLength, type LengthUnit } from "@/engine/geometry/units";
 import { formatLength, facingFromEdge } from "@/components/wizard/draft";
 import { PIXELS_PER_METER } from "@/components/canvas/scale";
+import { registerPlanStage } from "@/engine/export/blueprintPdf";
 import { subscribeCanvasCommands } from "@/components/canvas/canvasCommands";
 import { setbackZones } from "@/components/canvas/setbackZones";
 import { useFloorplanStore, type DisplayUnit } from "@/store/useFloorplanStore";
-import type { Room } from "@/types/floorplan";
+import type { Opening, Room } from "@/types/floorplan";
 
 const MIN_SCALE = 0.15;
 const MAX_SCALE = 6;
@@ -125,12 +128,20 @@ export function FloorplanCanvas() {
   const activeTool = useFloorplanStore((state) => state.activeTool);
   const updateRoom = useFloorplanStore((state) => state.updateRoom);
   const selectRoom = useFloorplanStore((state) => state.selectRoom);
+  const addOpening = useFloorplanStore((state) => state.addOpening);
+  const selectOpening = useFloorplanStore((state) => state.selectOpening);
+  const selectedOpeningId = useFloorplanStore((state) => state.selectedOpeningId);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<View>({ x: 40, y: 40, scale: 1 });
 
   const activeFloor = floors.find((floor) => floor.id === activeFloorId) ?? null;
   const rooms = activeFloor?.rooms ?? [];
+  const openings = activeFloor?.openings ?? [];
+  const walls = useMemo(() => {
+    const resolved = resolveWalls(rooms, activeFloor?.walls ?? []);
+    return resolved.sort((a, b) => Number(a.kind === "external") - Number(b.kind === "external"));
+  }, [rooms, activeFloor?.walls]);
   const facing = facingFromEdge(plot.frontEdgeIndex);
   const box = boundingBox(plot.boundary);
 
@@ -200,6 +211,11 @@ export function FloorplanCanvas() {
   }, []);
 
   useEffect(() => {
+    registerPlanStage(stageRef.current);
+    return () => registerPlanStage(null);
+  }, [size.width, size.height]);
+
+  useEffect(() => {
     const transformer = transformerRef.current;
     if (!transformer) return;
     const node = selectedRoomId ? roomNodes.current.get(selectedRoomId) : undefined;
@@ -233,6 +249,29 @@ export function FloorplanCanvas() {
   function onStageClick(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
     const stage = stageRef.current;
     if (!stage) return;
+    const openingId = openingIdFromTarget(event.target);
+    if (activeTool === "select" && openingId) {
+      selectOpening(openingId);
+      return;
+    }
+    if (activeTool === "door" || activeTool === "window") {
+      const point = pointerMeters(stage);
+      const hit = point ? nearestEdge(rooms, point) : null;
+      if (point && hit) {
+        const width = activeTool === "door" ? DOOR_WIDTH_M : WINDOW_WIDTH_M;
+        addOpening({
+          roomId: hit.room.id,
+          edge: hit.edge,
+          type: activeTool,
+          widthMeters: width,
+          offsetMeters: openingOffset(hit.room, hit.edge, hit.offset, width, (value) => snapMeters(value, snapToGrid)),
+          swingDirection: activeTool === "door" ? "inward-left" : undefined,
+        });
+      } else {
+        selectOpening(null);
+      }
+      return;
+    }
     if (event.target === stage || event.target.name() === "canvas-bg") {
       selectRoom(null);
     }
@@ -250,7 +289,13 @@ export function FloorplanCanvas() {
   return (
     <div
       ref={hostRef}
-      className={activeTool === "pan" ? "h-full w-full cursor-grab bg-background active:cursor-grabbing" : "h-full w-full bg-background"}
+      className={
+        activeTool === "pan"
+          ? "h-full w-full cursor-grab bg-background active:cursor-grabbing"
+          : activeTool === "door" || activeTool === "window"
+            ? "h-full w-full cursor-crosshair bg-background"
+            : "h-full w-full bg-background"
+      }
       aria-label="Drawing canvas"
     >
       {size.width > 0 && size.height > 0 ? (
@@ -309,6 +354,7 @@ export function FloorplanCanvas() {
                 unit={displayUnit}
                 breach={breaching.has(room.id)}
                 draggable={activeTool === "select"}
+                placeTool={activeTool === "door" || activeTool === "window"}
                 snap={snapToGrid}
                 register={registerRoom}
                 scale={view.scale}
@@ -316,8 +362,49 @@ export function FloorplanCanvas() {
                 onCommit={(partial) => updateRoom(room.id, partial)}
               />
             ))}
+            {walls.map((wall) => {
+              const bounds = wallBounds(wall);
+              const px = rectToPx(bounds.x, bounds.y, bounds.width, bounds.height);
+              return (
+                <Rect
+                  key={wall.id}
+                  x={px.x}
+                  y={px.y}
+                  width={px.width}
+                  height={px.height}
+                  fill={wall.kind === "external" ? "#1c1917" : "#737373"}
+                  listening={false}
+                />
+              );
+            })}
+            {openings.map((opening) => {
+              const room = rooms.find((item) => item.id === opening.roomId);
+              if (!room) return null;
+              return (
+                <OpeningShape
+                  key={opening.id}
+                  room={room}
+                  opening={opening}
+                  walls={walls}
+                  selected={opening.id === selectedOpeningId}
+                />
+              );
+            })}
+            {rooms.map((room) =>
+              breaching.has(room.id) ? (
+                <Rect
+                  key={`${room.id}-breach`}
+                  {...rectToPx(room.x, room.y, room.width, room.height)}
+                  stroke="#dc2626"
+                  strokeWidth={2}
+                  strokeScaleEnabled={false}
+                  listening={false}
+                />
+              ) : null,
+            )}
             <Transformer
               ref={transformerRef}
+              name="selection-transformer"
               rotateEnabled={false}
               flipEnabled={false}
               keepRatio={false}
@@ -606,6 +693,7 @@ function RoomShape({
   unit,
   breach,
   draggable,
+  placeTool,
   snap,
   scale,
   register,
@@ -616,6 +704,7 @@ function RoomShape({
   unit: DisplayUnit;
   breach: boolean;
   draggable: boolean;
+  placeTool: boolean;
   snap: boolean;
   scale: number;
   register: (id: string, node: Konva.Group | null) => void;
@@ -649,11 +738,19 @@ function RoomShape({
       y={rect.y}
       draggable={draggable}
       onMouseDown={(event) => {
+        if (placeTool) {
+          event.cancelBubble = true;
+          return;
+        }
         if (!draggable) return;
         event.cancelBubble = true;
         onSelect();
       }}
       onTap={(event) => {
+        if (placeTool) {
+          event.cancelBubble = true;
+          return;
+        }
         if (!draggable) return;
         event.cancelBubble = true;
         onSelect();
@@ -690,13 +787,9 @@ function RoomShape({
         width={rect.width}
         height={rect.height}
         fill={breach ? "rgba(254, 226, 226, 0.94)" : room.color || "#ffffff"}
-        stroke={breach ? "#dc2626" : "#18181b"}
-        strokeWidth={breach ? 2 : 1.25}
-        strokeScaleEnabled={false}
-        cornerRadius={2}
         shadowColor={breach ? "#ef4444" : undefined}
         shadowBlur={breach ? 18 : 0}
-        shadowOpacity={breach ? 0.55 : 0}
+        shadowOpacity={breach ? 0.45 : 0}
         shadowForStrokeEnabled={breach}
       />
       <Text
@@ -721,6 +814,111 @@ function RoomShape({
         fill={breach ? "#b91c1c" : "#71717a"}
         listening={false}
       />
+    </Group>
+  );
+}
+
+function pointerMeters(stage: Konva.Stage): { x: number; y: number } | null {
+  const pointer = stage.getPointerPosition();
+  if (!pointer) return null;
+  const contentX = (pointer.x - stage.x()) / stage.scaleX();
+  const contentY = (pointer.y - stage.y()) / stage.scaleY();
+  return { x: contentX / PIXELS_PER_METER, y: -contentY / PIXELS_PER_METER };
+}
+
+function openingIdFromTarget(target: Konva.Node): string | null {
+  let node: Konva.Node | null = target;
+  while (node) {
+    const name = node.name();
+    if (name.startsWith("opening-")) return name.slice("opening-".length);
+    node = node.getParent();
+  }
+  return null;
+}
+
+function OpeningShape({
+  room,
+  opening,
+  walls,
+  selected,
+}: {
+  room: Room;
+  opening: Opening;
+  walls: ReturnType<typeof resolveWalls>;
+  selected: boolean;
+}) {
+  const symbol = openingSymbol(room, opening, thicknessOnEdge(room, opening.edge, walls));
+  const gap = rectToPx(symbol.gap.x, symbol.gap.y, symbol.gap.width, symbol.gap.height);
+  const horizontal = symbol.gap.width >= symbol.gap.height;
+  const pad = 10;
+  const stroke = selected ? "#2563eb" : "#1c1917";
+  const hit = horizontal
+    ? { x: gap.x, y: gap.y - pad, width: gap.width, height: gap.height + pad * 2 }
+    : { x: gap.x - pad, y: gap.y, width: gap.width + pad * 2, height: gap.height };
+
+  return (
+    <Group
+      name={`opening-${opening.id}`}
+      onMouseDown={(event) => {
+        event.cancelBubble = true;
+      }}
+    >
+      <Rect
+        name={`opening-${opening.id}`}
+        {...hit}
+        fillEnabled={false}
+        strokeEnabled={false}
+        hitFunc={(context, shape) => {
+          context.beginPath();
+          context.rect(0, 0, shape.width(), shape.height());
+          context.closePath();
+          context.fillStrokeShape(shape);
+        }}
+      />
+      <Rect name={`opening-${opening.id}`} x={gap.x} y={gap.y} width={gap.width} height={gap.height} fill="#fafafa" />
+      {symbol.leaf ? (
+        <Line
+          name={`opening-${opening.id}`}
+          points={symbol.leaf.flatMap((point) => {
+            const px = meterToPx(point.x, point.y);
+            return [px.x, px.y];
+          })}
+          stroke={stroke}
+          strokeWidth={1.5}
+          hitStrokeWidth={12}
+          strokeScaleEnabled={false}
+          lineCap="round"
+        />
+      ) : null}
+      {symbol.arc.length > 1 ? (
+        <Line
+          name={`opening-${opening.id}`}
+          points={symbol.arc.flatMap((point) => {
+            const px = meterToPx(point.x, point.y);
+            return [px.x, px.y];
+          })}
+          stroke={stroke}
+          strokeWidth={1.25}
+          hitStrokeWidth={10}
+          strokeScaleEnabled={false}
+          lineCap="round"
+          lineJoin="round"
+        />
+      ) : null}
+      {symbol.glass.map((line, index) => (
+        <Line
+          key={index}
+          name={`opening-${opening.id}`}
+          points={line.flatMap((point) => {
+            const px = meterToPx(point.x, point.y);
+            return [px.x, px.y];
+          })}
+          stroke={stroke}
+          strokeWidth={1.25}
+          hitStrokeWidth={8}
+          strokeScaleEnabled={false}
+        />
+      ))}
     </Group>
   );
 }
