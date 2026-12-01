@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import {
   Blocks,
   Factory,
@@ -101,6 +102,7 @@ function initialDraft(): Draft {
 }
 
 export function PlotSetupWizard() {
+  const router = useRouter();
   const setPlotConfig = useFloorplanStore((state) => state.setPlotConfig);
   const setDisplayUnit = useFloorplanStore((state) => state.setDisplayUnit);
   const completeWizard = useFloorplanStore((state) => state.completeWizard);
@@ -165,6 +167,7 @@ export function PlotSetupWizard() {
     setDisplayUnit(draft.unit);
     completeWizard();
     useFloorplanStore.temporal.getState().clear();
+    router.push("/studio");
   }
 
   const areaSqM = widthM != null && depthM != null ? widthM * depthM : null;

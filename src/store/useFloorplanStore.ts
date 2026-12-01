@@ -10,6 +10,16 @@
 
 import { temporal, type TemporalState } from "zundo";
 import { create } from "zustand";
+import {
+  formatPlotSummary,
+  jurisdictionLabel,
+  loadProject,
+  readOpenProjectId,
+  rememberOpenProject,
+  saveProject as writeSavedProject,
+  type ProjectSnapshot,
+} from "@/lib/projectStorage";
+import { projectSignature } from "@/store/projectRecord";
 import { clampOpening, DEFAULT_SWING } from "@/engine/geometry/openings";
 import { rectanglePolygon, snapMeters, snapSize } from "@/engine/geometry/rooms";
 import { resolveWalls, thicknessFor } from "@/engine/geometry/walls";
@@ -94,6 +104,11 @@ interface DocumentSnapshot {
 }
 
 interface FloorplanState extends DocumentSnapshot {
+  /** Stable id after the first save. Null until then. */
+  projectId: string | null;
+  projectName: string;
+  /** True when the drawing differs from the last save. */
+  isDirty: boolean;
   displayUnit: DisplayUnit;
   wizardCompleted: boolean;
   compliance: PlotComplianceEvaluation;
@@ -126,6 +141,15 @@ interface FloorplanActions {
   renameUnit: (id: string, name: string) => void;
   deleteUnit: (id: string) => void;
   assignRoomToUnit: (roomId: string, unitId: string | null) => void;
+  setProjectName: (name: string) => void;
+  /** Writes the active project and clears the unsaved flag. Returns false if storage rejects the write. */
+  saveProject: () => boolean;
+  /** Replaces the open drawing with a library plan. */
+  openSavedProject: (id: string) => boolean;
+  /** Keeps the open drawing in step after a library rename. */
+  applyLibraryRename: (id: string) => void;
+  /** Drops the id when the open plan is deleted from the library. */
+  applyLibraryDelete: (id: string) => void;
 }
 
 export type FloorplanStore = FloorplanState & FloorplanActions;
@@ -174,10 +198,16 @@ function resolveFloors(config: PlotConfig, current: DocumentSnapshot): Pick<Docu
 
 const initialDocument = createInitialDocument();
 
+/** Document signature at the last successful save, or the empty project before any edit. */
+let savedSignature = projectSignature(initialDocument);
+
 export const useFloorplanStore = create<FloorplanStore>()(
   temporal(
     (set, get) => ({
       ...initialDocument,
+      projectId: null,
+      projectName: "Untitled",
+      isDirty: false,
       displayUnit: "m",
       wizardCompleted: false,
       compliance: complianceFor(initialDocument),
@@ -208,14 +238,79 @@ export const useFloorplanStore = create<FloorplanStore>()(
 
       resetWizard: () => {
         const document = createInitialDocument();
+        savedSignature = projectSignature(document);
         set({
           ...document,
+          projectId: null,
+          projectName: "Untitled",
+          isDirty: false,
           wizardCompleted: false,
           selectedRoomId: null,
           selectedOpeningId: null,
           activeTool: "select",
         });
         useFloorplanStore.temporal.getState().clear();
+      },
+
+      setProjectName: (projectName) => {
+        set({ projectName });
+      },
+
+      saveProject: () => {
+        const state = get();
+        const projectId = state.projectId ?? `project-${crypto.randomUUID()}`;
+        const projectName = state.projectName.trim() || "Untitled";
+        const snapshot = snapshotFrom(state);
+        try {
+          writeSavedProject({
+            id: projectId,
+            name: projectName,
+            updatedAt: new Date().toISOString(),
+            jurisdiction: jurisdictionLabel(state.plot.jurisdictionId),
+            plotSummary: formatPlotSummary(state.plot),
+            snapshot,
+          });
+        } catch {
+          return false;
+        }
+        savedSignature = projectSignature({ ...snapshot, projectName });
+        set({ projectId, projectName, isDirty: false });
+        return true;
+      },
+
+      openSavedProject: (id) => {
+        const saved = loadProject(id);
+        if (!saved) return false;
+        const snapshot = saved.snapshot;
+        savedSignature = projectSignature({ ...snapshot, projectName: saved.name });
+        rememberOpenProject(saved.id);
+        set({
+          ...snapshot,
+          projectId: saved.id,
+          projectName: saved.name,
+          isDirty: false,
+          wizardCompleted: true,
+          compliance: complianceFor(snapshot),
+          selectedRoomId: null,
+          selectedOpeningId: null,
+          activeTool: "select",
+        });
+        useFloorplanStore.temporal.getState().clear();
+        return true;
+      },
+
+      applyLibraryRename: (id) => {
+        const saved = loadProject(id);
+        const state = get();
+        if (!saved || state.projectId !== id) return;
+        savedSignature = projectSignature({ ...saved.snapshot, projectName: saved.name });
+        set({ projectName: saved.name });
+      },
+
+      applyLibraryDelete: (id) => {
+        if (get().projectId !== id) return;
+        savedSignature = "deleted";
+        set({ projectId: null, isDirty: true });
       },
 
       addRoom: (preset) => {
@@ -440,6 +535,13 @@ export const useFloorplanStore = create<FloorplanStore>()(
   ),
 );
 
+useFloorplanStore.subscribe((state) => {
+  const dirty = projectSignature(state) !== savedSignature;
+  if (state.isDirty !== dirty) {
+    useFloorplanStore.setState({ isDirty: dirty });
+  }
+});
+
 useFloorplanStore.subscribe((state, previous) => {
   if (state.floors !== previous.floors || state.activeFloorId !== previous.activeFloorId) {
     const floor = state.floors.find((item) => item.id === state.activeFloorId);
@@ -571,6 +673,41 @@ function findOpenSpot(
 
 function overlaps(room: Room, x: number, y: number, width: number, height: number): boolean {
   return x < room.x + room.width && x + width > room.x && y < room.y + room.height && y + height > room.y;
+}
+
+let activeProjectHydrated = false;
+
+/** Loads the last saved project on the client. Safe to call more than once. */
+export function hydrateActiveProject(): void {
+  if (activeProjectHydrated || typeof window === "undefined") return;
+  activeProjectHydrated = true;
+  const openId = readOpenProjectId();
+  const saved = openId ? loadProject(openId) : null;
+  if (!saved) return;
+  savedSignature = projectSignature({ ...saved.snapshot, projectName: saved.name });
+  useFloorplanStore.setState({
+    ...saved.snapshot,
+    projectId: saved.id,
+    projectName: saved.name,
+    isDirty: false,
+    wizardCompleted: true,
+    compliance: complianceFor(saved.snapshot),
+    selectedRoomId: null,
+    selectedOpeningId: null,
+  });
+  useFloorplanStore.temporal.getState().clear();
+}
+
+function snapshotFrom(state: FloorplanStore): ProjectSnapshot {
+  return {
+    plot: state.plot,
+    buildingUse: state.buildingUse,
+    floors: state.floors,
+    activeFloorId: state.activeFloorId,
+    isProjectForSale: state.isProjectForSale,
+    units: state.units,
+    displayUnit: state.displayUnit,
+  };
 }
 
 export type FloorplanHistory = TemporalState<DocumentSnapshot>;

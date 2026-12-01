@@ -9,7 +9,7 @@ import {
   Hand,
   Magnet,
   MousePointer2,
-  Pencil,
+  ArrowLeft,
   Redo2,
   Trash2,
   Undo2,
@@ -19,7 +19,9 @@ import {
 import { useStore } from "zustand";
 import { FloorplanCanvasHost } from "@/components/canvas/FloorplanCanvasHost";
 import { requestCanvasCommand } from "@/components/canvas/canvasCommands";
+import { SavedProjectsDialog } from "@/components/projects/SavedProjectsDialog";
 import { ReraHudBadge } from "@/components/rera/ReraDashboardModal";
+import { requestStudioLeave } from "@/components/studio/StudioLeaveGuard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -97,6 +99,10 @@ export function StudioWorkspace() {
   const activeFloorId = useFloorplanStore((state) => state.activeFloorId);
   const compliance = useFloorplanStore((state) => state.compliance);
   const displayUnit = useFloorplanStore((state) => state.displayUnit);
+  const projectName = useFloorplanStore((state) => state.projectName);
+  const isDirty = useFloorplanStore((state) => state.isDirty);
+  const setProjectName = useFloorplanStore((state) => state.setProjectName);
+  const saveProject = useFloorplanStore((state) => state.saveProject);
   const selectedRoomId = useFloorplanStore((state) => state.selectedRoomId);
   const selectedOpeningId = useFloorplanStore((state) => state.selectedOpeningId);
   const activeTool = useFloorplanStore((state) => state.activeTool);
@@ -140,6 +146,11 @@ export function StudioWorkspace() {
         useFloorplanStore.temporal.getState().redo();
         return;
       }
+      if (meta && key === "s") {
+        event.preventDefault();
+        useFloorplanStore.getState().saveProject();
+        return;
+      }
       if (isTypingTarget(event.target)) return;
       if (event.key === "Delete" || event.key === "Backspace") {
         const state = useFloorplanStore.getState();
@@ -165,6 +176,7 @@ export function StudioWorkspace() {
       : `${formatLength(convertLength(measured.widthM, "m", lengthUnit))} × ${formatLength(convertLength(measured.depthM, "m", lengthUnit))} ${lengthUnit}`;
 
   const [exporting, setExporting] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
 
   async function onExportBlueprint() {
     if (!activeFloor || exporting) return;
@@ -172,7 +184,7 @@ export function StudioWorkspace() {
     try {
       const { exportBlueprintPdf } = await import("@/engine/export/blueprintPdf");
       await exportBlueprintPdf({
-        projectName: plot.name,
+        projectName,
         floorName: activeFloor.name,
         jurisdiction: JURISDICTION_LABEL[plot.jurisdictionId] ?? plot.jurisdictionId,
         buildingUse: USE_LABEL[buildingUse] ?? buildingUse,
@@ -208,8 +220,8 @@ export function StudioWorkspace() {
               {sizeLabel}
             </p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => useFloorplanStore.setState({ wizardCompleted: false })}>
-            <Pencil />
+          <Button type="button" variant="outline" size="sm" onClick={requestStudioLeave}>
+            <ArrowLeft />
             Edit Plot
           </Button>
           <div role="tablist" aria-label="Floors" className="flex items-center rounded-lg bg-muted p-0.5">
@@ -257,7 +269,23 @@ export function StudioWorkspace() {
           </Button>
         </div>
 
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <Input
+            aria-label="Project name"
+            value={projectName}
+            onChange={(event) => setProjectName(event.target.value)}
+            className="h-7 w-36 sm:w-44"
+          />
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className={cn("size-1.5 rounded-full", isDirty ? "bg-amber-500" : "bg-emerald-500")} />
+            {isDirty ? "Unsaved changes" : "Saved"}
+          </span>
+          <Button type="button" variant="outline" size="sm" onClick={() => saveProject()}>
+            Save Project
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setProjectsOpen(true)}>
+            Projects
+          </Button>
           <div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label="Display unit">
             <UnitButton pressed={displayUnit === "ft"} onClick={() => setDisplayUnit("ft")}>
               ft
@@ -341,6 +369,7 @@ export function StudioWorkspace() {
           <RoomInspector room={selected} unit={displayUnit} onDelete={() => deleteRoom(selected.id)} />
         ) : null}
       </div>
+      <SavedProjectsDialog open={projectsOpen} onClose={() => setProjectsOpen(false)} />
     </div>
   );
 }
