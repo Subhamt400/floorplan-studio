@@ -99,6 +99,21 @@ export interface Opening {
 }
 
 /**
+ * How a room is counted for WB RERA.
+ * `common` rooms are shared (stairs, parking, lobbies) and are not assigned to a unit.
+ */
+export type SpaceCategory = "habitable" | "balcony" | "terrace" | "common";
+
+/**
+ * One dwelling or shop on a floor. Rooms point at a unit with `Room.unitId`.
+ */
+export interface Unit {
+  id: string;
+  name: string;
+  floorId: string;
+}
+
+/**
  * A named space on one floor, stored as an axis-aligned rectangle in meters.
  * `x` and `y` are the south-west corner. `width` runs east, `height` runs north.
  * `polygon` is that same rectangle, counter-clockwise, so a later carpet-area
@@ -111,6 +126,10 @@ export interface Room {
   kind: string;
   /** Flat fill color for the plan. Breach styling replaces it while the room is illegal. */
   color: string;
+  /** RERA treatment. Staircase and parking presets start as `common`. */
+  spaceCategory: SpaceCategory;
+  /** Owning unit. Null when the room is common or not assigned yet. */
+  unitId: string | null;
   x: number;
   y: number;
   width: number;

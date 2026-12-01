@@ -15,7 +15,7 @@ import { rectanglePolygon, snapMeters, snapSize } from "@/engine/geometry/rooms"
 import { resolveWalls, thicknessFor } from "@/engine/geometry/walls";
 import { evaluatePlotCompliance } from "@/engine/rules/evaluator";
 import type { BuildingUseGroup, PlotComplianceEvaluation } from "@/engine/rules/types";
-import type { Floor, Opening, OpeningEdge, OpeningType, Plot, Room, SwingDirection, WallKind } from "@/types/floorplan";
+import type { Floor, Opening, OpeningEdge, OpeningType, Plot, Room, SpaceCategory, SwingDirection, Unit, WallKind } from "@/types/floorplan";
 
 /** Canvas tools. Pan moves the stage. Door and window place openings on a wall. */
 export type EditorTool = "select" | "pan" | "door" | "window";
@@ -30,6 +30,7 @@ export const ROOM_PRESETS = {
   living: { name: "Living Room", width: 4.5, height: 5, color: "#fef3c7" },
   kitchen: { name: "Kitchen", width: 2.5, height: 3.5, color: "#ffedd5" },
   bathroom: { name: "Bathroom", width: 2, height: 2.5, color: "#cffafe" },
+  balcony: { name: "Balcony / Verandah", width: 3, height: 1.5, color: "#e0f2fe" },
   staircase: { name: "Staircase", width: 2.5, height: 3.5, color: "#e4e4e7" },
   shopfront: { name: "Shopfront", width: 4, height: 4, color: "#fce7f3" },
   parking: { name: "Car Parking", width: 2.5, height: 5, color: "#dcfce7" },
@@ -60,6 +61,7 @@ export interface RoomUpdate {
   name?: string;
   kind?: RoomPreset;
   color?: string;
+  spaceCategory?: SpaceCategory;
   x?: number;
   y?: number;
   width?: number;
@@ -86,6 +88,9 @@ interface DocumentSnapshot {
   buildingUse: BuildingUseGroup;
   floors: Floor[];
   activeFloorId: string;
+  /** True when any unit in the project is offered for sale. */
+  isProjectForSale: boolean;
+  units: Unit[];
 }
 
 interface FloorplanState extends DocumentSnapshot {
@@ -116,6 +121,11 @@ interface FloorplanActions {
   setActiveFloor: (floorId: string) => void;
   setActiveTool: (tool: EditorTool) => void;
   toggleSnap: () => void;
+  toggleProjectForSale: () => void;
+  addUnit: (name: string, floorId: string) => string | null;
+  renameUnit: (id: string, name: string) => void;
+  deleteUnit: (id: string) => void;
+  assignRoomToUnit: (roomId: string, unitId: string | null) => void;
 }
 
 export type FloorplanStore = FloorplanState & FloorplanActions;
@@ -138,6 +148,8 @@ function createInitialDocument(): DocumentSnapshot {
     buildingUse: "residential",
     floors: [],
     activeFloorId: "",
+    isProjectForSale: false,
+    units: [],
   };
 }
 
@@ -180,6 +192,7 @@ export const useFloorplanStore = create<FloorplanStore>()(
           plot: config.plot,
           buildingUse: config.buildingUse,
           ...resolveFloors(config, current),
+          units: config.floors ? [] : current.units.filter((unit) => (config.floors ?? current.floors).some((floor) => floor.id === unit.floorId)),
           selectedRoomId: null,
           selectedOpeningId: null,
         });
@@ -353,6 +366,58 @@ export const useFloorplanStore = create<FloorplanStore>()(
       toggleSnap: () => {
         set({ snapToGrid: !get().snapToGrid });
       },
+
+      toggleProjectForSale: () => {
+        set({ isProjectForSale: !get().isProjectForSale });
+      },
+
+      addUnit: (name, floorId) => {
+        const trimmed = name.trim();
+        const state = get();
+        if (!trimmed || !state.floors.some((floor) => floor.id === floorId)) return null;
+        const unit: Unit = { id: `unit-${crypto.randomUUID()}`, name: trimmed, floorId };
+        set({ units: [...state.units, unit] });
+        return unit.id;
+      },
+
+      renameUnit: (id, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        const state = get();
+        if (!state.units.some((unit) => unit.id === id)) return;
+        set({ units: state.units.map((unit) => (unit.id === id ? { ...unit, name: trimmed } : unit)) });
+      },
+
+      deleteUnit: (id) => {
+        const state = get();
+        if (!state.units.some((unit) => unit.id === id)) return;
+        const assigned = state.floors.some((floor) => floor.rooms.some((room) => room.unitId === id));
+        set({
+          units: state.units.filter((unit) => unit.id !== id),
+          floors: assigned
+            ? state.floors.map((floor) => ({
+                ...floor,
+                rooms: floor.rooms.map((room) => (room.unitId === id ? { ...room, unitId: null } : room)),
+              }))
+            : state.floors,
+        });
+      },
+
+      assignRoomToUnit: (roomId, unitId) => {
+        const state = get();
+        const located = findRoom(state.floors, roomId);
+        if (!located || located.room.spaceCategory === "common") return;
+        if (unitId !== null) {
+          const unit = state.units.find((item) => item.id === unitId);
+          if (!unit || unit.floorId !== located.floor.id) return;
+        }
+        if (located.room.unitId === unitId) return;
+        set({
+          floors: replaceFloor(state.floors, located.floor.id, {
+            rooms: located.floor.rooms.map((room) => (room.id === roomId ? { ...room, unitId } : room)),
+          }),
+        });
+      },
     }),
     {
       partialize: (state): DocumentSnapshot => ({
@@ -360,12 +425,16 @@ export const useFloorplanStore = create<FloorplanStore>()(
         buildingUse: state.buildingUse,
         floors: state.floors,
         activeFloorId: state.activeFloorId,
+        isProjectForSale: state.isProjectForSale,
+        units: state.units,
       }),
       equality: (past, current) =>
         past.plot === current.plot &&
         past.buildingUse === current.buildingUse &&
         past.floors === current.floors &&
-        past.activeFloorId === current.activeFloorId,
+        past.activeFloorId === current.activeFloorId &&
+        past.isProjectForSale === current.isProjectForSale &&
+        past.units === current.units,
       limit: 100,
     },
   ),
@@ -436,11 +505,14 @@ function createRoom(
 }
 
 function roomFromRect(kind: string, name: string, color: string, x: number, y: number, width: number, height: number): Room {
+  const spaceCategory = categoryForKind(kind);
   return {
     id: `room-${crypto.randomUUID()}`,
     name,
     kind,
     color,
+    spaceCategory,
+    unitId: null,
     x,
     y,
     width,
@@ -449,16 +521,26 @@ function roomFromRect(kind: string, name: string, color: string, x: number, y: n
   };
 }
 
+function categoryForKind(kind: string): SpaceCategory {
+  if (kind === "staircase" || kind === "parking") return "common";
+  if (kind === "balcony") return "balcony";
+  return "habitable";
+}
+
 function applyRoomUpdate(room: Room, partial: RoomUpdate, snap: boolean): Room {
   const x = partial.x === undefined ? room.x : snapMeters(partial.x, snap);
   const y = partial.y === undefined ? room.y : snapMeters(partial.y, snap);
   const width = partial.width === undefined ? room.width : snapSize(partial.width, snap);
   const height = partial.height === undefined ? room.height : snapSize(partial.height, snap);
+  const kind = partial.kind ?? room.kind;
+  const spaceCategory = partial.spaceCategory ?? (partial.kind ? categoryForKind(partial.kind) : room.spaceCategory);
   return {
     ...room,
     name: partial.name ?? room.name,
-    kind: partial.kind ?? room.kind,
+    kind,
     color: partial.color ?? room.color,
+    spaceCategory,
+    unitId: spaceCategory === "common" ? null : room.unitId,
     x,
     y,
     width,

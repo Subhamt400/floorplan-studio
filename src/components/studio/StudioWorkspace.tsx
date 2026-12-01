@@ -19,6 +19,7 @@ import {
 import { useStore } from "zustand";
 import { FloorplanCanvasHost } from "@/components/canvas/FloorplanCanvasHost";
 import { requestCanvasCommand } from "@/components/canvas/canvasCommands";
+import { ReraHudBadge } from "@/components/rera/ReraDashboardModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -29,11 +30,22 @@ import { convertLength, type LengthUnit } from "@/engine/geometry/units";
 import { resolveWalls, wallsOnRoom, type RoomSide } from "@/engine/geometry/walls";
 import { cn } from "@/lib/utils";
 import { ROOM_PRESETS, useFloorplanStore, type DisplayUnit, type OpeningUpdate, type RoomPreset } from "@/store/useFloorplanStore";
-import type { Opening, OpeningEdge, Room, SwingDirection } from "@/types/floorplan";
+import type { Opening, OpeningEdge, Room, SpaceCategory, SwingDirection } from "@/types/floorplan";
 
 const PRESET_ORDER = Object.keys(ROOM_PRESETS) as RoomPreset[];
 
 const TYPE_ITEMS = Object.fromEntries(PRESET_ORDER.map((key) => [key, ROOM_PRESETS[key].name]));
+
+const CATEGORY_ITEMS: Record<SpaceCategory, string> = {
+  habitable: "Habitable",
+  balcony: "Exclusive Balcony",
+  terrace: "Exclusive Terrace",
+  common: "Common Area",
+};
+
+const CATEGORY_ORDER: SpaceCategory[] = ["habitable", "balcony", "terrace", "common"];
+
+const UNASSIGNED_UNIT = "unassigned";
 
 const SIDE_LABEL: Record<RoomSide, string> = {
   south: "South",
@@ -238,6 +250,7 @@ export function StudioWorkspace() {
             value={`${formatRatio(roomCheck.usedFar)} / ${formatRatio(compliance.maxFar)}`}
             tone={farOver ? "bad" : "neutral"}
           />
+          <ReraHudBadge />
           <Button type="button" variant="outline" size="sm" disabled={exporting || !activeFloor} onClick={() => void onExportBlueprint()}>
             <FileDown />
             Export Blueprint PDF
@@ -343,7 +356,7 @@ function RoomInspector({ room, unit, onDelete }: { room: Room; unit: DisplayUnit
   const ordered = [...edges].sort((a, b) => SIDE_ORDER.indexOf(a.side) - SIDE_ORDER.indexOf(b.side) || a.wall.start.x - b.wall.start.x || a.wall.start.y - b.wall.start.y);
 
   return (
-    <aside className="flex w-full shrink-0 flex-col gap-4 border-t border-border bg-background p-4 md:w-72 md:border-t-0 md:border-l">
+    <aside className="flex max-h-[46vh] w-full shrink-0 flex-col gap-4 overflow-y-auto border-t border-border bg-background p-4 md:max-h-none md:w-72 md:border-t-0 md:border-l">
       <div>
         <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Inspector</p>
         <p className="text-sm font-semibold tracking-tight">Room</p>
@@ -401,6 +414,29 @@ function RoomInspector({ room, unit, onDelete }: { room: Room; unit: DisplayUnit
           onCommit={(height) => updateRoom(room.id, { height })}
         />
       </div>
+      <label className="grid gap-1.5">
+        <span className="text-xs text-muted-foreground">Space category</span>
+        <Select
+          items={CATEGORY_ITEMS}
+          value={room.spaceCategory}
+          onValueChange={(value) => {
+            if (!value || !isSpaceCategory(value) || value === room.spaceCategory) return;
+            updateRoom(room.id, { spaceCategory: value });
+          }}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CATEGORY_ORDER.map((category) => (
+              <SelectItem key={category} value={category}>
+                {CATEGORY_ITEMS[category]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {floor ? <UnitField key={room.id} room={room} floorId={floor.id} /> : null}
       <div className="grid gap-2">
         <p className="text-xs text-muted-foreground">Walls</p>
         {ordered.map((edge) => {
@@ -656,6 +692,77 @@ function WallKindButton({ pressed, onClick, children }: { pressed: boolean; onCl
     >
       {children}
     </button>
+  );
+}
+
+function isSpaceCategory(value: string): value is SpaceCategory {
+  return value === "habitable" || value === "balcony" || value === "terrace" || value === "common";
+}
+
+function UnitField({ room, floorId }: { room: Room; floorId: string }) {
+  const units = useFloorplanStore((state) => state.units);
+  const addUnit = useFloorplanStore((state) => state.addUnit);
+  const assignRoomToUnit = useFloorplanStore((state) => state.assignRoomToUnit);
+  const [name, setName] = useState("");
+  const floorUnits = units.filter((unit) => unit.floorId === floorId);
+  const items = {
+    [UNASSIGNED_UNIT]: "Unassigned",
+    ...Object.fromEntries(floorUnits.map((unit) => [unit.id, unit.name])),
+  };
+  const selected = room.unitId && floorUnits.some((unit) => unit.id === room.unitId) ? room.unitId : UNASSIGNED_UNIT;
+
+  if (room.spaceCategory === "common") {
+    return (
+      <p className="text-xs text-muted-foreground">Common areas stay unassigned.</p>
+    );
+  }
+
+  return (
+    <div className="grid gap-2">
+      <label className="grid gap-1.5">
+        <span className="text-xs text-muted-foreground">Unit</span>
+        <Select
+          items={items}
+          value={selected}
+          onValueChange={(value) => {
+            if (!value) return;
+            assignRoomToUnit(room.id, value === UNASSIGNED_UNIT ? null : value);
+          }}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={UNASSIGNED_UNIT}>Unassigned</SelectItem>
+            {floorUnits.map((unit) => (
+              <SelectItem key={unit.id} value={unit.id}>
+                {unit.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      <form
+        className="flex gap-1.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const id = addUnit(name, floorId);
+          if (!id) return;
+          assignRoomToUnit(room.id, id);
+          setName("");
+        }}
+      >
+        <Input
+          value={name}
+          placeholder="Flat 1A"
+          aria-label="New unit name"
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" variant="outline" size="sm" disabled={name.trim().length === 0}>
+          Add
+        </Button>
+      </form>
+    </div>
   );
 }
 
