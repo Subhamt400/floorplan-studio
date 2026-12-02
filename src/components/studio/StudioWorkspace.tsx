@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AppWindow,
+  Box,
   DoorOpen,
   FileDown,
   Fullscreen,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useStore } from "zustand";
 import { FloorplanCanvasHost } from "@/components/canvas/FloorplanCanvasHost";
+import { Floorplan3DViewerHost } from "@/components/canvas3d/Floorplan3DViewerHost";
 import { requestCanvasCommand } from "@/components/canvas/canvasCommands";
 import { SavedProjectsDialog } from "@/components/projects/SavedProjectsDialog";
 import { ReraHudBadge } from "@/components/rera/ReraDashboardModal";
@@ -177,6 +179,7 @@ export function StudioWorkspace() {
 
   const [exporting, setExporting] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
 
   async function onExportBlueprint() {
     if (!activeFloor || exporting) return;
@@ -286,6 +289,35 @@ export function StudioWorkspace() {
           <Button type="button" variant="outline" size="sm" onClick={() => setProjectsOpen(true)}>
             Projects
           </Button>
+          <div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label="View mode">
+            <button
+              type="button"
+              onClick={() => setViewMode("2d")}
+              className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${
+                viewMode === "2d"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              title="2D Plan"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <rect x="3" y="3" width="18" height="18" rx="2" strokeWidth="1.5" />
+                <path d="M9 3v18M15 3v18M3 9h18M3 15h18" strokeWidth="1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("3d")}
+              className={`h-7 rounded-md px-3 text-xs font-medium transition-colors ${
+                viewMode === "3d"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              title="3D View"
+            >
+              <Box className="size-4" />
+            </button>
+          </div>
           <div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label="Display unit">
             <UnitButton pressed={displayUnit === "ft"} onClick={() => setDisplayUnit("ft")}>
               ft
@@ -304,56 +336,64 @@ export function StudioWorkspace() {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <aside className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-background p-2 md:w-56 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-b-0 md:p-3">
-          <p className="hidden px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:block">Rooms</p>
-          {PRESET_ORDER.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted md:w-full"
-              onClick={() => addRoom(preset)}
-            >
-              <span className="size-3 shrink-0 rounded-sm border border-black/10" style={{ background: ROOM_PRESETS[preset].color }} />
-              <span className="min-w-0 flex-1 truncate">{ROOM_PRESETS[preset].name}</span>
-              <span className="text-[11px] text-muted-foreground tabular-nums">
-                {formatPair(ROOM_PRESETS[preset].width, ROOM_PRESETS[preset].height, displayUnit)}
-              </span>
-            </button>
-          ))}
-        </aside>
+        {viewMode === "2d" && (
+          <aside className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-background p-2 md:w-56 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-b-0 md:p-3">
+            <p className="hidden px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase md:block">Rooms</p>
+            {PRESET_ORDER.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted md:w-full"
+                onClick={() => addRoom(preset)}
+              >
+                <span className="size-3 shrink-0 rounded-sm border border-black/10" style={{ background: ROOM_PRESETS[preset].color }} />
+                <span className="min-w-0 flex-1 truncate">{ROOM_PRESETS[preset].name}</span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {formatPair(ROOM_PRESETS[preset].width, ROOM_PRESETS[preset].height, displayUnit)}
+                </span>
+              </button>
+            ))}
+          </aside>
+        )}
 
         <div className="relative min-h-0 min-w-0 flex-1">
-          <FloorplanCanvasHost />
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-3">
-            <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 shadow-lg backdrop-blur-sm">
-              <DockButton label="Select" pressed={activeTool === "select"} onClick={() => setActiveTool("select")}>
-                <MousePointer2 />
-              </DockButton>
-              <DockButton label="Pan" pressed={activeTool === "pan"} onClick={() => setActiveTool("pan")}>
-                <Hand />
-              </DockButton>
-              <DockButton label="Door" pressed={activeTool === "door"} onClick={() => setActiveTool("door")}>
-                <DoorOpen />
-              </DockButton>
-              <DockButton label="Window" pressed={activeTool === "window"} onClick={() => setActiveTool("window")}>
-                <AppWindow />
-              </DockButton>
-              <span className="mx-1 h-4 w-px bg-border" />
-              <DockButton label="Zoom in" onClick={() => requestCanvasCommand("zoom-in")}>
-                <ZoomIn />
-              </DockButton>
-              <DockButton label="Zoom out" onClick={() => requestCanvasCommand("zoom-out")}>
-                <ZoomOut />
-              </DockButton>
-              <DockButton label="Fit to screen" onClick={() => requestCanvasCommand("fit")}>
-                <Fullscreen />
-              </DockButton>
-              <span className="mx-1 h-4 w-px bg-border" />
-              <DockButton label="Snap to 0.25 m grid" pressed={snapToGrid} onClick={toggleSnap}>
-                <Magnet />
-              </DockButton>
+          {viewMode === "3d" ? (
+            <Floorplan3DViewerHost key="3d-viewer" />
+          ) : (
+            <div key="2d-viewer">
+              <FloorplanCanvasHost />
+              <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-3">
+                <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border bg-background/95 p-1 shadow-lg backdrop-blur-sm">
+                  <DockButton label="Select" pressed={activeTool === "select"} onClick={() => setActiveTool("select")}>
+                    <MousePointer2 />
+                  </DockButton>
+                  <DockButton label="Pan" pressed={activeTool === "pan"} onClick={() => setActiveTool("pan")}>
+                    <Hand />
+                  </DockButton>
+                  <DockButton label="Door" pressed={activeTool === "door"} onClick={() => setActiveTool("door")}>
+                    <DoorOpen />
+                  </DockButton>
+                  <DockButton label="Window" pressed={activeTool === "window"} onClick={() => setActiveTool("window")}>
+                    <AppWindow />
+                  </DockButton>
+                  <span className="mx-1 h-4 w-px bg-border" />
+                  <DockButton label="Zoom in" onClick={() => requestCanvasCommand("zoom-in")}>
+                    <ZoomIn />
+                  </DockButton>
+                  <DockButton label="Zoom out" onClick={() => requestCanvasCommand("zoom-out")}>
+                    <ZoomOut />
+                  </DockButton>
+                  <DockButton label="Fit to screen" onClick={() => requestCanvasCommand("fit")}>
+                    <Fullscreen />
+                  </DockButton>
+                  <span className="mx-1 h-4 w-px bg-border" />
+                  <DockButton label="Snap to 0.25 m grid" pressed={snapToGrid} onClick={toggleSnap}>
+                    <Magnet />
+                  </DockButton>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {selectedOpening && openingRoom ? (
